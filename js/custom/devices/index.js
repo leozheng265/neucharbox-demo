@@ -32,6 +32,8 @@ import living from './living.js';
 import security from './security.js';
 import sensors from './sensors.js';
 import work from './work.js';
+import edgeOut from './edgekit-out.js';
+import edgeIn from './edgekit-in.js';
 
 function merge(...files) {
   const out = {};
@@ -42,4 +44,4 @@ function merge(...files) {
   return Object.freeze(out);
 }
 
-export const DEVICE_UI = merge(home, elder, creator, lab, warehouse, living, security, sensors, work);
+export const DEVICE_UI = merge(home, elder, creator, lab, warehouse, living, security, sensors, work, edgeOut, edgeIn);

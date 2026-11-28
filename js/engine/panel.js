@@ -173,6 +173,15 @@ export function createPanel(root, scene, store, { onSelect } = {}) {
         // Capture phase: the controls' box stops pointerup from bubbling, so a bubbling listener would never hear a release.
         el.onpointerdown = () => { el._drag = true; addEventListener('pointerup', rest, true); addEventListener('pointercancel', rest, true); };
         el.onblur = () => { rest(); if (el._kt) send(); };
+      } else if (e.kind === 'text') {
+        // a short text, sent on Enter or when it loses focus (once per change)
+        el = document.createElement('input'); el.type = 'text'; el.className = 'edit-text'; el.maxLength = Number.isFinite(e.max) ? e.max : 200; el.spellcheck = false;
+        if (e.label) { const lab = document.createElement('span'); lab.className = 'elab'; lab.textContent = e.label; row.appendChild(lab); }
+        row.append(el);
+        const send = () => { el._at = now(); if (el.value !== el._sent && onEditCb) { el._sent = el.value; onEditCb(e.path, el.value); } };
+        el.oninput = () => { el._at = now(); };
+        el.onkeydown = (k) => { if (k.key === 'Enter') { k.preventDefault(); send(); } };
+        el.onchange = send;
       } else {
         el = document.createElement('button'); el.type = 'button'; el.className = 'sw edit-sw'; el.setAttribute('role', 'switch'); el.setAttribute('aria-checked', 'false');
         const lab = document.createElement('span'); lab.className = 'elab'; lab.textContent = e.label || fieldOf(e);
@@ -217,6 +226,7 @@ export function createPanel(root, scene, store, { onSelect } = {}) {
     if (c._ek === key && !stale) return;
     list.forEach((e, i) => {
       const { el } = c._ctls[i], v = Number(e.value), ok = Number.isFinite(v);
+      if (e.kind === 'text') { el.disabled = off; if (el.ownerDocument.activeElement !== el) { el.value = String(e.value ?? ''); el._sent = el.value; } return; }
       el.disabled = off || !ok;
       if (e.kind === 'switch') { el.setAttribute('aria-checked', String(!!e.value)); el.classList.toggle('on', !!e.value); return; }
       if (el._drag) return;

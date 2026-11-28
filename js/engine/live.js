@@ -193,7 +193,8 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
   }
 
   // The server's whole room, merged per field onto the post-setup snapshot (room-only fields keep their values).
-  function applyRoom(state, clock) {
+  function applyRoom(state, clock, world) {
+    if (isObj(world)) ui.world?.(world); // the room environment (edge kit), for its panel
     const snap = ui.baseline();
     if (snap) store.restore(snap);
     ui.resetRoom(); known.clear();
@@ -231,7 +232,8 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
         if (!isDevice(d.device)) break;
         store.set(`${d.device}.faultNote`, str(d.text)); mark(d.device, null);
         break;
-      default: break; // world and timeline: the event log only
+      case 'world': ui.world?.(d); break; // the room environment panel (edge kit)
+      default: break; // timeline: the event log only
     }
   }
 
@@ -321,7 +323,7 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
       return;
     }
     if (sid !== sessionId || gone()) return;
-    applyRoom(r.state, r.clock);
+    applyRoom(r.state, r.clock, r.world);
     showFaults([]);
     view.ncb(FRESH_START); idleStatus(); setPhase('idle');
   }
@@ -340,6 +342,20 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
       if (kindOf(e) === 'no_session') return regenerate();
       rollback();
       if (kindOf(e) === 'rate') sayRate(); else view.ncb(LIVE_COPY.editRejected);
+    }
+  }
+
+  // The edge kit (js/custom/envpanel.js, measure.js): a room environment value (layer 2), or what the 3D page measured
+  // for a scene sensor. Plain /set edits on world.* paths, never rolled back: the room's world event and state events
+  // bring the truth. quiet: a refusal says nothing (measurements are sent by the page, not the visitor).
+  async function setWorld(path, value, { quiet = false } = {}) {
+    if (gone() || !sessionId) return false;
+    const sid = sessionId;
+    try { await api.set(sid, path, value); return true; } catch (e) {
+      if (gone() || sid !== sessionId) return false;
+      if (kindOf(e) === 'no_session') { regenerate(); return false; }
+      if (!quiet) { if (kindOf(e) === 'rate') sayRate(); else view.ncb(LIVE_COPY.editRejected); }
+      return false;
     }
   }
 
@@ -423,7 +439,7 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
         release(); forget();
         sessionId = w.sessionId;
         ui.devices?.(null); ui.log?.(null);
-        applyRoom(w.state, w.clock);
+        applyRoom(w.state, w.clock, w.world);
         ui.editing?.(true);
         showFaults([]);
         openStream(finite(w.after) ? w.after : 0);
@@ -442,7 +458,7 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
     release(); forget();
     sessionId = s.sessionId;
     ui.devices?.(null); ui.log?.(null); // a new room: no actions until its list comes, a fresh event log
-    applyRoom(s.state, s.clock);
+    applyRoom(s.state, s.clock, s.world);
     ui.editing?.(true);
     showFaults([]);
     openStream(0);
@@ -517,6 +533,8 @@ export function createLive({ scene, store, view, panel, ui, base, fetch: doFetch
 
   return {
     probe, open, exit, close, edit, advance, run, plantFault, clearFaults, reset: resetRoom,
+    setEnv: (key, value) => setWorld(`world.${key}`, value),
+    measure: (id, field, value) => setWorld(`world.scene.${id}.${field}`, value, { quiet: true }),
     get devices() { return liveDevices.map((d) => ({ ...d })); },
     get faults() { return faults.map((f) => ({ ...f })); },
     get available() { return available; },

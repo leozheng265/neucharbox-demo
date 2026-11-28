@@ -7,6 +7,7 @@
 //     onRun(id, verb, args)   an action's button; args from its controls, one per JSON-schema parameter
 //     onPlant(device, mode) · onClearFaults() · onReset()
 //     folded        start with the section folded to its head line (phones)
+//     sections      elements a scene adds at the top of the body (Build your own: its room environment, envpanel.js)
 // Controls per parameter (parameters.properties): an enum → a select; a boolean → a switch; a number or integer with
 // a minimum and a maximum → a slider with its value, without them → a number field; a string → a text field. An action
 // with no parameters is just its button. Everything is built with createElement and textContent: the server's text
@@ -21,7 +22,7 @@ const stepFor = (p, min, max) => (p.type === 'integer' ? 1 : finite(p.multipleOf
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const round = (v, step) => Math.round(Math.round(v / step) * step * 1e6) / 1e6;
 
-export function createLiveTools(root, { doc = globalThis.document, slotFor = () => null, onRun = () => {}, onPlant = () => {}, onClearFaults = () => {}, onReset = () => {}, folded = false, maxLines = 200 } = {}) {
+export function createLiveTools(root, { doc = globalThis.document, slotFor = () => null, onRun = () => {}, onPlant = () => {}, onClearFaults = () => {}, onReset = () => {}, folded = false, maxLines = 200, sections = [] } = {}) {
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
 
@@ -43,7 +44,7 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
   const lSec = el('section', 'lt-sec lt-log'), lHead = el('h3', 'lt-h', C.logTitle), empty = el('p', 'lt-empty', C.logEmpty), lines = el('ol', 'lt-lines');
   lines.setAttribute('aria-label', C.logTitle);
   lSec.append(lHead, empty, lines);
-  body.append(fSec, lSec);
+  body.append(...sections, fSec, lSec); // a scene's own sections first (Build your own: the room environment)
   root.append(head, body);
 
   let isOpen = !folded, enabled = false, acting = null, devs = [], planted0 = [], events = 0;

@@ -15,6 +15,8 @@ export const CUSTOM_COPY = {
   changed: 'Adding or removing devices starts a fresh live room.',
   buildBusy: 'Wait for the room to finish this action, then go back to building.',
   clear: 'Clear room',
+  preset: 'Edge kit 边缘设备套件',
+  presetTitle: 'Replace the room with the 15 edge-kit modules, each on its bench',
   clearConfirm: (n) => `Clear all ${n} devices?`,
   search: 'Search devices…',
   all: 'All',

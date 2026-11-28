@@ -28,11 +28,16 @@ import { createInventory, tileOrder } from './inventory.js';
 import { createThumbs } from './thumbs.js';
 import { createPlacement } from './placement.js';
 import { liveUiFor, createSessionWiring, dropGone } from './liveui.js';
+import { createEnvPanel } from './envpanel.js';
+import { measureScene, needsScene } from './measure.js';
+import { edgeKitLayout } from './presets.js';
+import { createKitAudio } from './kitaudio.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ORBIT_HINT = coarse ? 'drag · pinch · tap a device' : 'drag to orbit · scroll to zoom · right-drag to pan · tap a device';
 const NOTICE_MS = 4500;
+const KIT_MIN_DISTANCE = 0.35; // how close the camera may come once it has flown to an edge-kit bench
 const THUMB_IDLE_MS = 60000; // build mode closed this long: the pictures' WebGL context goes (it is built again on return)
 // localStorage itself throws in some browsers with site data blocked; the layout store then works in memory only.
 const safeStorage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -65,7 +70,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
   const storage = safeStorage(), base = liveApiBase();
   const qp = new URLSearchParams(location.search).get('q'); // ?q=high|low locks the render tier (QA screenshots)
   const R = createRenderer($('room'), { camera: cameraFor(innerWidth, innerHeight), ...(qp === 'high' || qp === 'low' ? { quality: qp, lockQuality: true } : {}) });
-  let controller = null, placement = null, inventory = null, scene = null, hooks = null, wiring = null, thumbs = null, thumbTimer = 0, tools = null;
+  let controller = null, placement = null, inventory = null, scene = null, hooks = null, wiring = null, thumbs = null, thumbTimer = 0, tools = null, audio = null;
   const thumbsDone = new Set();
   const baselineRef = { current: null };
   let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false;
@@ -74,7 +79,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     clearTimeout(noticeTimer); clearTimeout(thumbTimer);
     thumbs?.dispose();
     controller?.teardown(); placement?.dispose(); inventory?.dispose();
-    wiring?.dispose(); tools?.dispose();
+    wiring?.dispose(); tools?.dispose(); audio?.dispose();
     R.dispose();
     app.classList.remove('live-edit');
     if (window.__ncb === hooks) window.__ncb = null;
@@ -99,7 +104,26 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     const ping = (id) => {
       const n = id === 'hub' ? 'NeuCharBox' : scene?.devices[id]?.name; if (!n) return;
       room3d.focus(id); R.ping(id, n, { hold: 1200 });
+      closeUp(id);
     };
+    // An edge-kit module is a few centimetres on a bench: from across the room its display or LED is a dot. Picking one
+    // (in the room or on its card) flies the camera to a close view of its bench, from the front; ⟲ view goes back.
+    let fly = null;
+    function closeUp(id) {
+      const d = controller?.layout.devices.find((x) => x.id === id), o = d && room3d.objectFor(id);
+      if (!o || !d.type.startsWith('kit_')) return;
+      const T = R.THREE, a = (d.rot * Math.PI) / 180;
+      const target = new T.Vector3(d.x, 0.66, d.z); // just over the breadboard
+      const pos = target.clone().add(new T.Vector3(0.1, 0.32, 0.55).applyAxisAngle(new T.Vector3(0, 1, 0), a));
+      fly = { t0: performance.now(), from: [R.camera.position.clone(), R.controls.target.clone()], to: [pos, target] };
+      R.controls.autoRotate = false; R.controls.minDistance = KIT_MIN_DISTANCE; // the room's own minimum (2 m) would stop it short
+    }
+    function flyTick(now) {
+      if (!fly) return;
+      const k = Math.min(1, (now - fly.t0) / 700), e = k * k * (3 - 2 * k);
+      R.camera.position.lerpVectors(fly.from[0], fly.to[0], e); R.controls.target.lerpVectors(fly.from[1], fly.to[1], e); R.controls.update();
+      if (k >= 1) fly = null;
+    }
 
     // The header's Build | Run and Done building →. Done (and Run, which is Done with the room unchanged) stays off while
     // a done() is in flight, so a double click can't open two sessions.
@@ -178,27 +202,46 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     // Live mode's device interface (run mode only, css/custom.css): action controls on the current panel's cards, fault
     // planting, Reset room and the event log; everything goes to the current live.
     const cur = () => controller?.live;
-    tools = createLiveTools($('ltools'), { slotFor: (id) => wiring.panel?.slot(id) ?? null, onRun: (id, verb, args) => cur()?.run(id, verb, args),
+    // The edge kit's room environment (layer 2): a section at the top of the live tools.
+    const env = createEnvPanel({ onSet: (key, v) => cur()?.setEnv(key, v) });
+    tools = createLiveTools($('ltools'), { sections: [env.el], slotFor: (id) => wiring.panel?.slot(id) ?? null, onRun: (id, verb, args) => cur()?.run(id, verb, args),
       onPlant: (d, m) => cur()?.plantFault(d, m), onClearFaults: () => cur()?.clearFaults(), onReset: () => cur()?.reset(),
       folded: typeof matchMedia === 'function' && matchMedia('(max-width: 959px)').matches });
     liveUi = liveUiFor({
       statusEl, statusTextEl, getPanel: () => wiring.panel, room3d, R, baselineRef, chat, alive: () => isCurrent() && !torn,
       onBackToBuilding: () => controller.toBuild(),
-      clockCtl, editRoot: app, getLive: () => controller?.live, tools,
+      clockCtl, editRoot: app, getLive: () => controller?.live, tools, env,
     });
+    // What the edge kit's scene sensors measure (measure.js): the ultrasonic distance and what the AI camera sees, sent
+    // once a second at most and only when it changed, for a device not set by hand and not offline.
+    const sent = new Map(); let lastMeasure = 0;
+    audio = createKitAudio();
+    function measureTick(now) {
+      const live = controller.live;
+      if (controller.mode !== 'run' || !live?.active || !live.sessionId || now - lastMeasure < 1000 || !needsScene(controller.layout)) return;
+      lastMeasure = now;
+      for (const m of measureScene({ THREE: R.THREE, scene: R.scene, layout: controller.layout, objectFor: room3d.objectFor, hubObject: room3d.hubObject })) {
+        const s = store.state[m.id]; if (!s || s.manual || s.status === 'offline' || s.status === 'fault') continue;
+        const key = `${live.sessionId}|${m.id}.${m.field}`;
+        if (s[m.field] === m.value || sent.get(key) === m.value) continue;
+        sent.set(key, m.value); live.measure(m.id, m.field, m.value);
+      }
+    }
     room3d.sync(controller.layout);
     R.onFrame((t) => {
-      store.tick(performance.now()); room3d.update(store.state, t);
+      store.tick(performance.now()); room3d.update(store.state, t); measureTick(performance.now()); flyTick(performance.now());
+      audio.update(store.state, controller.layout, controller.mode === 'run' && !!controller.live?.active); // the buzzer and the speaker, audible
       if (controller.mode === 'run' && controller.canBuild !== shownCanBuild) updateBar(); // a request started or ended
     });
     R.onPick((id) => { if (controller.mode === 'run' && scene) { wiring.panel?.select(scene.devices[id] ? id : null); ping(id); } });
-    $('resetView').onclick = () => R.resetView();
+    $('resetView').onclick = () => { fly = null; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 
     placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar') });
     inventory = createInventory(invEl, {
       onAdd: (type) => { const id = controller.add(type); if (id) placement.select(id); },
       onClear: () => { placement.clear(); controller.clear(); },
+      onPreset: () => { placement.clear(); controller.preset(edgeKitLayout()); },
       inRoom: () => new Set(controller.layout.devices.map((d) => d.type)),
       count: () => controller.layout.devices.length,
       note: $('emptyNote'),

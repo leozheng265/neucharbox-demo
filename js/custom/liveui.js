@@ -16,7 +16,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 // clock's label is dropped, as on Home. tools is live mode's device interface (js/engine/livetools.js), one for the page:
 // devices, controls, actionResult, faults and log go to it.
 export function liveUiFor({ statusEl, statusTextEl = statusEl, getPanel, room3d, R, baselineRef, onBackToBuilding, chat, alive, doc = globalThis.document,
-  clockCtl = null, editRoot = null, getLive = () => null, tools = null }) {
+  clockCtl = null, editRoot = null, getLive = () => null, tools = null, env = null }) {
   let clockOn = false, clockText = null;
   return {
     alive: () => !!alive(),
@@ -34,6 +34,7 @@ export function liveUiFor({ statusEl, statusTextEl = statusEl, getPanel, room3d,
     actionResult: (id, verb, r) => tools?.result(id, verb, r),
     faults: (list) => tools?.faults(list),
     log: (line) => tools?.log(line),
+    world: (w) => env?.world(w), // the room environment panel (edge kit, envpanel.js)
     beats: () => {}, // no beat bar in this scene
     track: (on) => getPanel()?.track(on),
     rewind: () => getPanel()?.rewind(),

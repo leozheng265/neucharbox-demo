@@ -13,9 +13,24 @@ export default {
     "Lab",
     "Warehouse",
     "Studio",
-    "Work"
+    "Work",
+    "Edge kit"
   ],
   "suggestions": [
+    {
+      "needs": [
+        "kit_ultrasonic",
+        "kit_buzzer"
+      ],
+      "text": "Sound {kit_buzzer} when {kit_ultrasonic} reads under 100 cm"
+    },
+    {
+      "needs": [
+        "kit_dht11",
+        "kit_oled"
+      ],
+      "text": "Show the temperature from {kit_dht11} on {kit_oled}"
+    },
     {
       "needs": [
         "soil_sensor",
@@ -109,6 +124,12 @@ export default {
     },
     {
       "needs": [
+        "kit_camera"
+      ],
+      "text": "Tell me what {kit_camera} sees"
+    },
+    {
+      "needs": [
         "thermostat"
       ],
       "text": "Keep {thermostat} at 19 °C overnight"
@@ -193,6 +214,41 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "lamp",
+          "affordances": [
+            "toggleable",
+            "dimmable"
+          ]
+        },
+        "actuators": {
+          "brightness": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "light.lumens",
+            "per": "brightness",
+            "amount": 800
+          },
+          {
+            "quantity": "heat.watts",
+            "per": "brightness",
+            "amount": 9
+          }
+        ],
+        "power": {
+          "watts": 9,
+          "per": "brightness"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -264,6 +320,32 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "blinds",
+          "affordances": [
+            "openable",
+            "adjustable"
+          ]
+        },
+        "actuators": {
+          "closed": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "shade.fraction",
+            "per": "closed",
+            "amount": 1
+          }
+        ],
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -331,13 +413,30 @@ export default {
           "max": 100
         }
       ],
-      "drift": [
-        {
-          "field": "moisture",
-          "perHour": -0.0833,
-          "min": 0
-        }
-      ],
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "soil_probe",
+          "affordances": []
+        },
+        "power": {
+          "watts": 0.5
+        },
+        "sensors": [
+          {
+            "field": "moisture",
+            "reads": "soil.pot",
+            "noise": 0,
+            "round": 1,
+            "everySeconds": 300
+          }
+        ],
+        "faults": [
+          "offline",
+          "sensorDetached",
+          "drift"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -383,6 +482,44 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "pump",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "running": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "water.litresPerMinute",
+            "while": {
+              "running": true
+            },
+            "amount": 1.44
+          }
+        ],
+        "power": {
+          "watts": 15,
+          "while": {
+            "running": true
+          }
+        },
+        "timedRun": {
+          "verb": "run",
+          "arg": "seconds",
+          "secondsPerUnit": 1
+        },
+        "faults": [
+          "offline",
+          "blocked",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "run",
@@ -470,6 +607,35 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "camera",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "emits": [
+          {
+            "quantity": "people.detect",
+            "while": {
+              "armed": true
+            },
+            "amount": 1
+          }
+        ],
+        "power": {
+          "watts": 4
+        },
+        "sensors": [
+          {
+            "field": "motion",
+            "reads": "people.atDoor"
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -535,13 +701,45 @@ export default {
           "max": 35
         }
       ],
-      "drift": [
-        {
-          "field": "current",
-          "perHour": 0.5,
-          "toward": "target"
-        }
-      ],
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "thermostat",
+          "affordances": [
+            "adjustable"
+          ]
+        },
+        "actuators": {
+          "target": {
+            "min": 10,
+            "max": 28
+          }
+        },
+        "power": {
+          "watts": 2
+        },
+        "sensors": [
+          {
+            "field": "current",
+            "reads": "air.temp",
+            "noise": 0.1,
+            "round": 1,
+            "everySeconds": 60
+          }
+        ],
+        "controller": {
+          "measures": "air.temp",
+          "setpoint": "target",
+          "hysteresis": 0.5,
+          "drives": "heat.watts",
+          "amount": 2000
+        },
+        "faults": [
+          "offline",
+          "stuck",
+          "drift"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -685,6 +883,24 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "motion_sensor",
+          "affordances": []
+        },
+        "power": {
+          "watts": 0.5
+        },
+        "sensors": [
+          {
+            "field": "motion",
+            "reads": "people.motion"
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -731,6 +947,38 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "plug",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "heat.watts",
+            "while": {
+              "on": true
+            },
+            "amount": 200
+          }
+        ],
+        "power": {
+          "watts": 2200,
+          "while": {
+            "on": true
+          }
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -809,6 +1057,41 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "lamp",
+          "affordances": [
+            "toggleable",
+            "dimmable"
+          ]
+        },
+        "actuators": {
+          "brightness": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "light.lumens",
+            "per": "brightness",
+            "amount": 50
+          },
+          {
+            "quantity": "heat.watts",
+            "per": "brightness",
+            "amount": 1
+          }
+        ],
+        "power": {
+          "watts": 1,
+          "per": "brightness"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -880,6 +1163,41 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "lamp",
+          "affordances": [
+            "toggleable",
+            "dimmable"
+          ]
+        },
+        "actuators": {
+          "brightness": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "light.lumens",
+            "per": "brightness",
+            "amount": 1000
+          },
+          {
+            "quantity": "heat.watts",
+            "per": "brightness",
+            "amount": 12
+          }
+        ],
+        "power": {
+          "watts": 12,
+          "per": "brightness"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2084,6 +2402,38 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "plug",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "heat.watts",
+            "while": {
+              "on": true
+            },
+            "amount": 60
+          }
+        ],
+        "power": {
+          "watts": 60,
+          "while": {
+            "on": true
+          }
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2162,6 +2512,41 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "lamp",
+          "affordances": [
+            "toggleable",
+            "dimmable"
+          ]
+        },
+        "actuators": {
+          "brightness": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "light.lumens",
+            "per": "brightness",
+            "amount": 1600
+          },
+          {
+            "quantity": "heat.watts",
+            "per": "brightness",
+            "amount": 15
+          }
+        ],
+        "power": {
+          "watts": 15,
+          "per": "brightness"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2234,6 +2619,41 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "lamp",
+          "affordances": [
+            "toggleable",
+            "dimmable"
+          ]
+        },
+        "actuators": {
+          "brightness": {
+            "min": 0,
+            "max": 1
+          }
+        },
+        "emits": [
+          {
+            "quantity": "light.lumens",
+            "per": "brightness",
+            "amount": 800
+          },
+          {
+            "quantity": "heat.watts",
+            "per": "brightness",
+            "amount": 9
+          }
+        ],
+        "power": {
+          "watts": 9,
+          "per": "brightness"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2559,6 +2979,35 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "fan",
+          "affordances": [
+            "adjustable"
+          ]
+        },
+        "actuators": {
+          "speed": {
+            "min": 0,
+            "max": 3
+          }
+        },
+        "emits": [
+          {
+            "quantity": "heat.watts",
+            "per": "speed",
+            "amount": 20
+          }
+        ],
+        "power": {
+          "watts": 20,
+          "per": "speed"
+        },
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2628,24 +3077,54 @@ export default {
           "max": 40
         }
       ],
-      "drift": [
-        {
-          "field": "room",
-          "perHour": 1,
-          "toward": "target",
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "cooler",
+          "affordances": [
+            "toggleable",
+            "adjustable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          },
+          "target": {
+            "min": 16,
+            "max": 30
+          }
+        },
+        "emits": [
+          {
+            "quantity": "heat.watts",
+            "while": {
+              "on": true
+            },
+            "amount": -2500,
+            "toward": "target"
+          }
+        ],
+        "power": {
+          "watts": 900,
           "while": {
             "on": true
           }
         },
-        {
-          "field": "room",
-          "perHour": 0.3,
-          "toward": 27,
-          "while": {
-            "on": false
+        "sensors": [
+          {
+            "field": "room",
+            "reads": "air.temp",
+            "noise": 0.1,
+            "round": 1,
+            "everySeconds": 60
           }
-        }
-      ],
+        ],
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2722,24 +3201,49 @@ export default {
           "max": 35
         }
       ],
-      "drift": [
-        {
-          "field": "room",
-          "perHour": 1,
-          "toward": 24,
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "heater",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "heat.watts",
+            "while": {
+              "on": true
+            },
+            "amount": 2000,
+            "toward": 24
+          }
+        ],
+        "power": {
+          "watts": 2000,
           "while": {
             "on": true
           }
         },
-        {
-          "field": "room",
-          "perHour": 0.5,
-          "toward": 17,
-          "while": {
-            "on": false
+        "sensors": [
+          {
+            "field": "room",
+            "reads": "air.temp",
+            "noise": 0.1,
+            "round": 1,
+            "everySeconds": 60
           }
-        }
-      ],
+        ],
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2806,24 +3310,48 @@ export default {
           "max": 100
         }
       ],
-      "drift": [
-        {
-          "field": "humidity",
-          "perHour": 4,
-          "toward": 55,
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "humidifier",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "humidity.gramsPerHour",
+            "while": {
+              "on": true
+            },
+            "amount": 60
+          }
+        ],
+        "power": {
+          "watts": 30,
           "while": {
             "on": true
           }
         },
-        {
-          "field": "humidity",
-          "perHour": 2,
-          "toward": 35,
-          "while": {
-            "on": false
+        "sensors": [
+          {
+            "field": "humidity",
+            "reads": "air.humidity",
+            "noise": 1,
+            "round": 0,
+            "everySeconds": 300
           }
-        }
-      ],
+        ],
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -2890,24 +3418,48 @@ export default {
           "max": 200
         }
       ],
-      "drift": [
-        {
-          "field": "pm25",
-          "perHour": 10,
-          "toward": 3,
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "purifier",
+          "affordances": [
+            "toggleable"
+          ]
+        },
+        "actuators": {
+          "on": {
+            "kind": "bool"
+          }
+        },
+        "emits": [
+          {
+            "quantity": "pm25.removal",
+            "while": {
+              "on": true
+            },
+            "amount": 60
+          }
+        ],
+        "power": {
+          "watts": 40,
           "while": {
             "on": true
           }
         },
-        {
-          "field": "pm25",
-          "perHour": 2,
-          "toward": 18,
-          "while": {
-            "on": false
+        "sensors": [
+          {
+            "field": "pm25",
+            "reads": "air.pm25",
+            "noise": 1,
+            "round": 0,
+            "everySeconds": 300
           }
-        }
-      ],
+        ],
+        "faults": [
+          "offline",
+          "stuck"
+        ]
+      },
       "actions": [
         {
           "verb": "set",
@@ -3033,6 +3585,36 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "doorbell",
+          "affordances": [
+            "pressable"
+          ]
+        },
+        "emits": [
+          {
+            "quantity": "people.detect",
+            "amount": 1
+          }
+        ],
+        "power": {
+          "watts": 4
+        },
+        "sensors": [
+          {
+            "field": "motion",
+            "reads": "people.atDoor"
+          },
+          {
+            "field": "ringing",
+            "reads": "people.ringing"
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -3083,6 +3665,26 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "contact_sensor",
+          "affordances": [
+            "openable"
+          ]
+        },
+        "power": {
+          "watts": 0.5
+        },
+        "sensors": [
+          {
+            "field": "open",
+            "reads": "door"
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -3299,6 +3901,35 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "climate_sensor",
+          "affordances": []
+        },
+        "power": {
+          "watts": 0.5
+        },
+        "sensors": [
+          {
+            "field": "temperature",
+            "reads": "air.temp",
+            "noise": 0.1,
+            "round": 1,
+            "everySeconds": 60
+          },
+          {
+            "field": "humidity",
+            "reads": "air.humidity",
+            "noise": 1,
+            "round": 0,
+            "everySeconds": 300
+          }
+        ],
+        "faults": [
+          "offline",
+          "drift"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -3394,6 +4025,24 @@ export default {
         }
       ],
       "drift": [],
+      "sim": {
+        "labels": {
+          "class": "presence_sensor",
+          "affordances": []
+        },
+        "power": {
+          "watts": 0.5
+        },
+        "sensors": [
+          {
+            "field": "present",
+            "reads": "people.present"
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -3441,12 +4090,35 @@ export default {
           "max": 10000
         }
       ],
-      "drift": [
-        {
-          "field": "kwh_today",
-          "perHour": 0.42
-        }
-      ],
+      "drift": [],
+      "sim": {
+        "labels": {
+          "class": "meter",
+          "affordances": []
+        },
+        "power": {
+          "watts": 0
+        },
+        "sensors": [
+          {
+            "field": "watts",
+            "reads": "power.watts",
+            "noise": 0,
+            "round": 0,
+            "everySeconds": 300
+          },
+          {
+            "field": "kwh_today",
+            "reads": "power.kwhToday",
+            "noise": 0,
+            "round": 2,
+            "everySeconds": 300
+          }
+        ],
+        "faults": [
+          "offline"
+        ]
+      },
       "actions": [
         {
           "verb": "read",
@@ -3867,6 +4539,1181 @@ export default {
           "label": [
             {
               "text": "{name} → print {copies}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_pump",
+      "name": "Water pump 抽水泵",
+      "ref": "the pump module",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "on": false
+      },
+      "faultText": "not responding",
+      "edit": [
+        {
+          "field": "on",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "set",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Switch {ref} on or off (true is on, false is off). While it is on it pumps water.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "additionalProperties": false
+          },
+          "safeWhen": {
+            "on": false
+          },
+          "effects": [
+            {
+              "set": "on",
+              "arg": "on",
+              "ms": 300
+            }
+          ],
+          "label": [
+            {
+              "when": {
+                "on": true
+              },
+              "text": "{name} → on"
+            },
+            {
+              "text": "{name} → off"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_led",
+      "name": "LED module 五色LED",
+      "ref": "the LED module",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "on": false,
+        "color": "red"
+      },
+      "faultText": "not responding",
+      "edit": [
+        {
+          "field": "on",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "set",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Switch {ref} on or off, and optionally pick its colour: red, green, blue, yellow or white.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "color": {
+                "type": "string",
+                "enum": [
+                  "red",
+                  "green",
+                  "blue",
+                  "yellow",
+                  "white"
+                ]
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "additionalProperties": false
+          },
+          "safeWhen": {
+            "on": false
+          },
+          "effects": [
+            {
+              "set": "on",
+              "arg": "on",
+              "ms": 200
+            },
+            {
+              "set": "color",
+              "arg": "color",
+              "ms": 200
+            }
+          ],
+          "label": [
+            {
+              "when": {
+                "on": false
+              },
+              "text": "{name} → off"
+            },
+            {
+              "text": "{name} → on"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_hall",
+      "name": "Anemometer 风速仪",
+      "ref": "the anemometer",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "wind_speed": 0,
+        "magnet": false,
+        "manual": false
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "wind_speed",
+          "kind": "number",
+          "min": 0,
+          "max": 30
+        },
+        {
+          "field": "magnet",
+          "kind": "bool"
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "wind_speed",
+          "reads": "wind.speed",
+          "round": 1
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the wind speed in metres per second at {ref} (its Hall sensor counts the cups going round), and whether a magnet is at the Hall sensor now.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "wind_speed",
+              "round": 1,
+              "unit": " m/s"
+            },
+            {
+              "field": "magnet"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_light",
+      "name": "Light sensor 光敏",
+      "ref": "the light sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "lux": 300,
+        "manual": false
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "lux",
+          "kind": "number",
+          "min": 0,
+          "max": 2000
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "lux",
+          "reads": "light.lux",
+          "round": 0
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the light level in lux at {ref}.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "lux",
+              "round": 0,
+              "unit": " lx"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_tm1637",
+      "name": "4-digit display 数码管",
+      "ref": "the 4-digit display",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "number": 0,
+        "on": false
+      },
+      "faultText": "blank",
+      "edit": [
+        {
+          "field": "on",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "show",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Show a whole number from 0 to 9999 on {ref}. It has four digits and cannot show a decimal point or a minus sign.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              }
+            },
+            "required": [
+              "number"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "number",
+              "arg": "number"
+            },
+            {
+              "set": "on",
+              "value": true
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → {number}"
+            }
+          ]
+        },
+        {
+          "verb": "clear",
+          "kind": "Safe",
+          "outcome": "confirmed",
+          "description": "Blank {ref}.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "on",
+              "value": false
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → blank"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_mic",
+      "name": "Sound sensor 分贝",
+      "ref": "the sound sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "db": 40,
+        "manual": false
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "db",
+          "kind": "number",
+          "min": 30,
+          "max": 120
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "db",
+          "reads": "sound.db",
+          "round": 0
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the sound level in decibels at {ref} (a digital microphone).",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "db",
+              "round": 0,
+              "unit": " dB"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_stepper",
+      "name": "Stepper motor 步进电机",
+      "ref": "the stepper motor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "angle": 0,
+        "rpm": 10,
+        "moving": false
+      },
+      "faultText": "stalled",
+      "edit": [
+        {
+          "field": "angle",
+          "kind": "number",
+          "min": -720,
+          "max": 720
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "rotate",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Turn {ref} by a number of degrees, from -720 to 720 (negative turns it the other way). It is slow but strong.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "degrees": {
+                "type": "integer",
+                "minimum": -720,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "degrees"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "moving",
+              "value": true
+            },
+            {
+              "add": "angle",
+              "arg": "degrees",
+              "ms": 2400
+            },
+            {
+              "set": "moving",
+              "value": false,
+              "delayMs": 2400
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → turn {degrees}°"
+            }
+          ]
+        },
+        {
+          "verb": "goto",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Turn {ref} to an angle from 0 to 359 degrees.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "angle": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 359
+              }
+            },
+            "required": [
+              "angle"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "moving",
+              "value": true
+            },
+            {
+              "set": "angle",
+              "arg": "angle",
+              "ms": 2400
+            },
+            {
+              "set": "moving",
+              "value": false,
+              "delayMs": 2400
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → {angle}°"
+            }
+          ]
+        },
+        {
+          "verb": "speed",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Set the speed of {ref} from 1 to 15 turns a minute.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "rpm": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 15
+              }
+            },
+            "required": [
+              "rpm"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "rpm",
+              "arg": "rpm"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → {rpm} rpm"
+            }
+          ]
+        },
+        {
+          "verb": "stop",
+          "kind": "Safe",
+          "outcome": "confirmed",
+          "description": "Stop {ref} where it is.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "moving",
+              "value": false
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → stop"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_mpu6050",
+      "name": "Tilt sensor 姿态",
+      "ref": "the tilt sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "angle_x": 0,
+        "angle_y": 0,
+        "angle_z": 0
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "angle_x",
+          "kind": "number",
+          "min": -180,
+          "max": 180
+        },
+        {
+          "field": "angle_y",
+          "kind": "number",
+          "min": -180,
+          "max": 180
+        },
+        {
+          "field": "angle_z",
+          "kind": "number",
+          "min": -180,
+          "max": 180
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the tilt of {ref} around its X, Y and Z axes, in degrees (a six-axis motion sensor).",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "angle_x",
+              "round": 1,
+              "unit": "°"
+            },
+            {
+              "field": "angle_y",
+              "round": 1,
+              "unit": "°"
+            },
+            {
+              "field": "angle_z",
+              "round": 1,
+              "unit": "°"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_dht11",
+      "name": "DHT11 温湿度",
+      "ref": "the DHT11 sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "temperature": 21,
+        "humidity": 45,
+        "manual": false
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "temperature",
+          "kind": "number",
+          "min": -10,
+          "max": 50
+        },
+        {
+          "field": "humidity",
+          "kind": "number",
+          "min": 0,
+          "max": 100
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "temperature",
+          "reads": "air.temp",
+          "round": 1
+        },
+        {
+          "field": "humidity",
+          "reads": "air.humidity",
+          "round": 0
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the temperature in degrees Celsius and the humidity percentage at {ref}.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "temperature",
+              "round": 1,
+              "unit": "°C"
+            },
+            {
+              "field": "humidity",
+              "round": 0,
+              "unit": "%"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_buzzer",
+      "name": "Buzzer 蜂鸣器",
+      "ref": "the buzzer",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "on": false
+      },
+      "faultText": "not responding",
+      "edit": [
+        {
+          "field": "on",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "set",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Switch {ref} on or off (true is on, false is off). While it is on it buzzes.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "additionalProperties": false
+          },
+          "safeWhen": {
+            "on": false
+          },
+          "effects": [
+            {
+              "set": "on",
+              "arg": "on",
+              "ms": 300
+            }
+          ],
+          "label": [
+            {
+              "when": {
+                "on": true
+              },
+              "text": "{name} → on"
+            },
+            {
+              "text": "{name} → off"
+            }
+          ]
+        },
+        {
+          "verb": "beep",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Beep {ref} a number of times, from 1 to 10.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "times": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            },
+            "required": [
+              "times"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "on",
+              "value": true
+            },
+            {
+              "set": "on",
+              "value": false,
+              "afterArg": "times",
+              "msPerUnit": 400,
+              "minMs": 400
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → beep {times}×"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_tds",
+      "name": "TDS sensor 水质",
+      "ref": "the TDS sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "ppm": 150,
+        "manual": false
+      },
+      "faultText": "no signal",
+      "edit": [
+        {
+          "field": "ppm",
+          "kind": "number",
+          "min": 0,
+          "max": 1000
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "ppm",
+          "reads": "water.tds",
+          "round": 0
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the water quality at {ref} as TDS in ppm (lower is cleaner; tap water is often 100 to 300).",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "ppm",
+              "round": 0,
+              "unit": " ppm"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_speaker",
+      "name": "Speaker 功放音箱",
+      "ref": "the speaker module",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "playing": false,
+        "sound": "beep",
+        "volume": 60
+      },
+      "faultText": "no sound",
+      "edit": [
+        {
+          "field": "playing",
+          "kind": "bool"
+        },
+        {
+          "field": "volume",
+          "kind": "number",
+          "min": 0,
+          "max": 100
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "play",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Play a sound on {ref} for a number of seconds, from 1 to 30: beep (the default), chime, alarm or music. Optionally set the volume from 0 to 100.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 30
+              },
+              "sound": {
+                "type": "string",
+                "enum": [
+                  "beep",
+                  "chime",
+                  "alarm",
+                  "music"
+                ]
+              },
+              "volume": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "seconds"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "sound",
+              "arg": "sound"
+            },
+            {
+              "set": "volume",
+              "arg": "volume"
+            },
+            {
+              "set": "playing",
+              "value": true
+            },
+            {
+              "set": "playing",
+              "value": false,
+              "afterArg": "seconds",
+              "msPerUnit": 1000,
+              "minMs": 1000
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → play {seconds} s"
+            }
+          ]
+        },
+        {
+          "verb": "stop",
+          "kind": "Safe",
+          "outcome": "confirmed",
+          "description": "Stop {ref}.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "playing",
+              "value": false
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → stop"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_camera",
+      "name": "AI camera 识别摄像头",
+      "ref": "the AI camera",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "objects": "none",
+        "manual": false
+      },
+      "faultText": "no picture",
+      "edit": [
+        {
+          "field": "objects",
+          "kind": "text",
+          "max": 120
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "objects",
+          "reads": "scene"
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Detect what {ref} sees now: a list of the common objects in its view (person, cup, book, plant, chair and so on), or none.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "objects"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_ultrasonic",
+      "name": "Ultrasonic 超声波测距",
+      "ref": "the ultrasonic sensor",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "distance_cm": 120,
+        "manual": false
+      },
+      "faultText": "no echo",
+      "edit": [
+        {
+          "field": "distance_cm",
+          "kind": "number",
+          "min": 2,
+          "max": 400
+        },
+        {
+          "field": "manual",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "follow": [
+        {
+          "field": "distance_cm",
+          "reads": "scene",
+          "round": 0
+        }
+      ],
+      "actions": [
+        {
+          "verb": "read",
+          "kind": "Read",
+          "outcome": "confirmed",
+          "description": "Read the distance in centimetres from {ref} to the nearest thing in front of it (2 to 400 cm).",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "reads": [
+            {
+              "field": "distance_cm",
+              "round": 0,
+              "unit": " cm"
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → read"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "kit_oled",
+      "name": "OLED screen 显示屏",
+      "ref": "the OLED screen",
+      "category": "Edge kit",
+      "mount": "floor",
+      "new": true,
+      "initial": {
+        "text": "",
+        "on": false
+      },
+      "faultText": "blank",
+      "edit": [
+        {
+          "field": "on",
+          "kind": "bool"
+        }
+      ],
+      "drift": [],
+      "actions": [
+        {
+          "verb": "show",
+          "kind": "Write",
+          "outcome": "confirmed",
+          "description": "Show a short text on {ref}, up to 64 characters (about four short lines).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "text",
+              "arg": "text"
+            },
+            {
+              "set": "on",
+              "value": true
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → show text"
+            }
+          ]
+        },
+        {
+          "verb": "clear",
+          "kind": "Safe",
+          "outcome": "confirmed",
+          "description": "Clear {ref}.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "effects": [
+            {
+              "set": "text",
+              "value": ""
+            },
+            {
+              "set": "on",
+              "value": false
+            }
+          ],
+          "label": [
+            {
+              "text": "{name} → clear"
             }
           ]
         }

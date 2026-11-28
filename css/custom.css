@@ -126,3 +126,15 @@
   .custom-top .scene-name { flex: 1 1 auto; }
   .room .notice { font-size: 13px; }
 }
+
+/* Edge kit (边缘设备套件): the ready-made room button, the room environment in the live tools, a text hand edit */
+.inv-preset { min-height: 32px; padding: 4px 10px; font-size: 13px; border: 1px solid #9FDCD6; border-radius: 8px; background: #EAF8F6; color: #13706B; cursor: pointer; font-weight: 600; }
+.inv-preset:hover { border-color: #2FB5AC; }
+.ltools .lt-env { padding-bottom: 6px; }
+.ltools .lt-note { margin: 0 0 6px; font-size: 11.5px; color: var(--ink-2); }
+.ltools .lt-env-row { display: grid; grid-template-columns: 9.5em 1fr 5.2em; align-items: center; gap: 8px; min-height: 26px; font-size: 12.5px; }
+.ltools .lt-env-name { color: var(--ink); white-space: nowrap; }
+.ltools .lt-env-range { width: 100%; margin: 0; accent-color: #19b3c6; }
+.ltools .lt-env-val { text-align: right; font-weight: 650; color: #138a9a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ent .edit-text { flex: 1 1 auto; min-width: 60px; height: 24px; padding: 2px 6px; border: 1px solid var(--line-2); border-radius: 6px; font: inherit; font-size: 12px; background: #fff; color: var(--ink); }
+.ent .edit-text:disabled { opacity: .5; }

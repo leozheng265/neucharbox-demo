@@ -45,6 +45,8 @@ export function createCustomController({ storage, makeLive, ui }) {
     },
     moveHub(pos) { commit(moveHub(layout, pos)); },
     rotate(id) { commit(rotateDevice(layout, id)); },
+    // A ready-made room (presets.js) in place of this one: like Clear and adding each device, in one step.
+    preset(next) { commit(next, { devices: true, drops: !!live && layout.devices.some((d) => inSession(d.id)) }); },
     clear() { if (layout.devices.length) commit(clearDevices(layout), { devices: true, drops: !!live && layout.devices.some((d) => inSession(d.id)) }); },
     // /health allowed live mode for Build your own (mount.js): build mode opens.
     ready() { if (mode === 'check') setMode('build'); },

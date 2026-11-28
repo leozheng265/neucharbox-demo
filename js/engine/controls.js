@@ -28,4 +28,5 @@ export function editsFor(id, device, slice) {
   const list = device && device.edit;
   if (!Array.isArray(list) || !slice || typeof slice !== 'object') return [];
   return list.map((e) => ({ kind: e.kind, path: `${id}.${e.field}`, value: slice[e.field], min: e.min, max: e.max, step: e.step, scale: e.scale ?? 1, unit: e.unit, label: e.label, top: e.top }));
+  // kind 'text' (a text field, max its longest length) as well as 'slider' and 'switch'
 }

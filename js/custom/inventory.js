@@ -5,7 +5,8 @@
 // page gives one, e.g. over the room; else at the foot of the inventory).
 // On phones (css/custom.css) the inventory is a bottom sheet: collapsed, the search and one row of tiles; open, 60vh.
 // The grip button and typing in the search open it.
-//   createInventory(root, { onAdd(type), onClear(), inRoom: () => Set<type>, count: () => n, note? })
+//   createInventory(root, { onAdd(type), onClear(), onPreset?(), inRoom: () => Set<type>, count: () => n, note? })
+//     onPreset: the foot's "Edge kit room" button (presets.js), shown when given
 //     → { refresh(), setThumb(type, url), open(on), dispose() }
 // Every tile is a single <button>: nothing interactive inside it (the QA page checks).
 import { CATALOG } from './catalog.js';
@@ -28,7 +29,7 @@ export function matches(t, query) {
   return words.every((w) => hay.includes(w));
 }
 
-export function createInventory(root, { onAdd, onClear, inRoom = () => new Set(), count = () => 0, note = null } = {}) {
+export function createInventory(root, { onAdd, onClear, onPreset = null, inRoom = () => new Set(), count = () => 0, note = null } = {}) {
   const types = tileOrder(), byType = new Map(types.map((t) => [t.type, t]));
   const cats = CATALOG.categories.filter((c) => types.some((t) => t.category === c));
   root.innerHTML = `
@@ -43,7 +44,7 @@ export function createInventory(root, { onAdd, onClear, inRoom = () => new Set()
       <div class="inv-grid">${types.map((t) => `<button class="inv-tile" type="button" data-type="${esc(t.type)}" data-cat="${esc(t.category)}" title="Add ${esc(t.name)}"><span class="pic" aria-hidden="true">${icon(DEVICE_UI[t.type]?.icon)}</span><span class="nm">${esc(t.name)}</span><span class="cat">${esc(t.category)}</span>${t.new ? `<span class="new">${esc(C.isNew)}</span>` : ''}<span class="in" aria-hidden="true">✓</span><span class="sr"></span></button>`).join('')}
         <p class="inv-nomatch" hidden>${esc(C.noMatch)}</p>
       </div>
-      <div class="inv-foot"><span class="inv-count" role="status"></span><button class="inv-clear" type="button"></button></div>
+      <div class="inv-foot"><span class="inv-count" role="status"></span>${onPreset ? `<button class="inv-preset" type="button" title="${esc(C.presetTitle)}">${esc(C.preset)}</button>` : ''}<button class="inv-clear" type="button"></button></div>
       ${note ? '' : '<p class="inv-empty" hidden></p>'}
     </div>`;
   const $ = (s) => root.querySelector(s);
@@ -93,6 +94,8 @@ export function createInventory(root, { onAdd, onClear, inRoom = () => new Set()
   grip.onclick = () => open(!inv.classList.contains('open'));
   for (const b of chips) b.onclick = () => setCat(b.dataset.cat);
   for (const b of tiles) b.onclick = () => onAdd?.(b.dataset.type);
+  const presetBtn = $('.inv-preset');
+  if (presetBtn) presetBtn.onclick = () => onPreset?.();
   clearBtn.onclick = () => {
     if (!count()) return;
     if (confirmUntil > performance.now()) { disarm(); onClear?.(); refresh(); return; }

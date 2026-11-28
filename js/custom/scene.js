@@ -23,7 +23,8 @@ function editOf(t, ui) {
     const p = (ui.edit || []).find((x) => x.field === e.field); if (!p) continue;
     out.push(e.kind === 'number'
       ? { field: e.field, kind: 'slider', min: e.min, max: e.max, step: p.step, scale: p.scale ?? 1, unit: p.unit, label: p.label, top: p.top }
-      : { field: e.field, kind: 'switch', label: p.label });
+      : e.kind === 'text' ? { field: e.field, kind: 'text', max: e.max, label: p.label } // a short text (edge kit: what the camera sees)
+        : { field: e.field, kind: 'switch', label: p.label });
   }
   return out;
 }

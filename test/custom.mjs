@@ -262,6 +262,7 @@ export async function customChecks({ report, guardHits }) {
         ok(Object.keys(p).every((k) => ['field', 'kind', 'step', 'scale', 'unit', 'label', 'top'].includes(k)), `${at}: only field, kind, step, scale, unit, label, top (the range is the catalog's)`);
         ok(p.top == null || (p.kind === 'slider' && p.unit === '%'), `${at}: a top word only on a percent slider`);
         if (e.kind === 'bool') { eq(p.kind, 'switch', `${at} kind`); ok(p.step == null && p.scale == null && p.unit == null, `${at}: a switch has no step, scale or unit`); continue; }
+        if (e.kind === 'text') { eq(p.kind, 'text', `${at} kind`); ok(p.step == null && p.scale == null && p.unit == null, `${at}: a text field has no step, scale or unit`); continue; }
         eq(p.kind, 'slider', `${at} kind`);
         const scale = p.scale ?? 1, n = (e.max - e.min) / p.step;
         ok(Number.isFinite(scale) && scale > 0, `${at}: scale ${p.scale}`);
@@ -297,6 +298,45 @@ export async function customChecks({ report, guardHits }) {
     const R = stubRenderer(), M = parts.materials(), P = parts.parts(R.scene, M);
     return { THREE, R, room: r3.createRoom3d({ R, P, M, THREE, store: null }) };
   };
+
+  // The edge kit (边缘设备套件): its preset room, the room environment panel and what the page measures in the scene.
+  const kitMods = await Promise.all(['../js/custom/presets.js', '../js/custom/envpanel.js', '../js/custom/measure.js', '../js/custom/scene.js'].map((p) => import(p).catch((e) => ({ err: e }))));
+  await check('edge kit · the preset room holds all 15 modules, valid and clear of each other', need(ui)(({ eq, ok }) => {
+    const [pre] = kitMods; if (pre.err) throw pre.err;
+    const L = pre.edgeKitLayout(), kit = types().filter((t) => t.category === 'Edge kit').map((t) => t.type);
+    eq(kit.length, 15, 'the catalog has 15 edge-kit types');
+    eq([...L.devices.map((d) => d.type)].sort(), [...kit].sort(), 'one of each');
+    eq([...pre.EDGE_KIT_TYPES].sort(), [...kit].sort(), 'EDGE_KIT_TYPES');
+    const back = lay.loadLayout({ getItem: () => JSON.stringify(L) });
+    eq(back.devices.map((d) => [d.id, d.x, d.z]), L.devices.map((d) => [d.id, d.x, d.z]), 'loads as it is (no spot moved)');
+    for (const a of L.devices) for (const b of L.devices) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= (ui.DEVICE_UI[a.type].size + ui.DEVICE_UI[b.type].size) / 2, `${a.id} and ${b.id} overlap`);
+    for (const d of L.devices) ok(Math.hypot(d.x - L.hub.x, d.z - L.hub.z) >= 0.5, `${d.id} is clear of the hub`);
+  }));
+  await check('edge kit · the room environment panel follows the world and sends one edit per release', async ({ eq, ok }) => {
+    const [, envp] = kitMods; if (envp.err) throw envp.err;
+    const { fakeDoc } = await import('./live.mjs');
+    const sets = [], p = envp.createEnvPanel({ doc: fakeDoc(), onSet: (k, v) => sets.push([k, v]) });
+    p.world({ air: { temp: 26.5, humidity: 61 }, light: { lux: 640 }, sound: { db: 55 }, water: { tds: 210 }, wind: { speed: 3.5 } });
+    const vals = p.el.all('lt-env-val').map((n) => n.textContent);
+    eq(vals, ['26.5 °C', 'RH 61', '640 lx', '55 dB', '210 ppm', '3.5 m/s'], 'shown values');
+    const light = p.el.all('lt-env-range').find((n) => n.dataset.key === 'light'); light.value = '900'; light.onchange();
+    eq(sets, [['light', 900]], 'a release sends world.light once');
+    for (const k of envp.ENV_KEYS) ok(!/100\s*%/.test(envp.envText(k, k.max)), `${k.key} at its max never reads 100%`);
+  });
+  await check('edge kit · the ultrasonic measures the bench in front of it, the camera lists what it sees', need(ui, r3)(async ({ eq, ok }) => {
+    const [pre, , meas] = kitMods; if (meas.err) throw meas.err;
+    const { THREE, R, room } = await room3dOn();
+    const L = pre.edgeKitLayout(); room.sync(L);
+    const got = Object.fromEntries(meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject }).map((m) => [m.field, m.value]));
+    ok(Number.isInteger(got.distance_cm) && got.distance_cm >= 60 && got.distance_cm <= 160, `the stepper's bench is about a metre away: ${got.distance_cm} cm`);
+    ok(typeof got.objects === 'string' && got.objects !== 'none' && got.objects.length <= 120 && !/[\u2E80-\uFFFF]/u.test(got.objects), `the camera sees the benches in front of it: "${got.objects}"`);
+    eq(meas.labelOf('soil_sensor'), 'potted plant', 'a COCO name where one fits');
+    eq(meas.labelOf('kit_buzzer'), 'buzzer', 'else the English name');
+    const alone = { v: 1, hub: { x: 0, z: -2.4 }, devices: [{ id: 'kit_ultrasonic', type: 'kit_ultrasonic', x: 0, z: 2.6, rot: 0 }] }; room.sync(alone);
+    const wall = meas.measureScene({ THREE, scene: R.scene, layout: alone, objectFor: room.objectFor, hubObject: room.hubObject })[0];
+    ok(wall.value > 5 && wall.value <= 60, `facing the front wall from 40 cm: ${wall.value} cm`);
+    eq(meas.needsScene(L), true, 'the kit room needs measuring');
+  }));
 
   await check('ui · screens in the room never print "100%" (every text drawn on a model canvas, at every edit max)', need(ui, r3)(async ({ ok }) => {
     const { THREE, R } = await room3dOn(), { parts } = await env();
@@ -504,7 +544,7 @@ export async function customChecks({ report, guardHits }) {
       for (const id of s.deviceOrder) {
         const t = cat.typeOf(s.devices[id].type);
         const got = editsFor(id, s.devices[id], init[id]).map((e) => ({ path: e.path, kind: e.kind, min: e.min, max: e.max, value: e.value }));
-        const want = (t.edit || []).map((e) => ({ path: `${id}.${e.field}`, kind: e.kind === 'bool' ? 'switch' : 'slider', min: e.min, max: e.max, value: t.initial[e.field] }));
+        const want = (t.edit || []).map((e) => ({ path: `${id}.${e.field}`, kind: e.kind === 'bool' ? 'switch' : e.kind === 'text' ? 'text' : 'slider', min: e.min, max: e.max, value: t.initial[e.field] }));
         eq(got, want, id); seen++;
         for (const e of editsFor(id, s.devices[id], init[id])) if (e.kind === 'slider') ok(Number.isFinite(e.step) && e.step > 0 && e.scale > 0, `${e.path}: step ${e.step}, scale ${e.scale}`);
         if (id === 'floor_lamp_2') numbered++;
