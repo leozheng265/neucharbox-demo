@@ -72,10 +72,10 @@ export function createEffects({ THREE, scene, entries, hubObject }) {
   }
 
   return {
-    update(state, t) {
+    update(state, t, stateOf = (id) => state?.[id]) { // stateOf: what the device shows (room3d: its state with what was measured)
       const all = entries();
       for (const [id, o] of all) {
-        const s = state?.[id];
+        const s = stateOf(id);
         if (o.type === 'kit_camera') {
           let e = per.get(id); if (!e) per.set(id, (e = { boxes: [], list: '', at: -1, found: [] }));
           const on = FX.on && reading(s), list = on ? objectsOf(s.objects) : [], key = list.join('|');

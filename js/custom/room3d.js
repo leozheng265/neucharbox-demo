@@ -21,6 +21,7 @@ import { ROOM, WINDOW, DESK, surfaceUnder } from './layout.js';
 import { DEVICE_UI } from './devices/index.js';
 import { mergeMeshes, FX } from './devices/kit.js';
 import { createEffects } from './effects.js';
+import { measureScene, needsScene } from './measure.js';
 import { BENCH_TOP } from './devices/edgebench.js';
 import { CHASSIS, slotOf, slotPose } from './assembly.js';
 import { chassisModel, slotMarker } from './devices/chassis.js';
@@ -280,6 +281,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     }
     litKey = null; dealSlots();
     if (R.contact) R.contact.dirty = true; // devices moved, came or went: their contact shadows follow
+    shownLayout = layout; measureDue = true; // measure the scene sensors again at the next frame
   }
 
   // A tapped device's highlight pulse (parts.js highlighter), made on its first focus: its shells are a second mesh per
@@ -291,6 +293,34 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     o.cut = false; o.hi.focus(id, hex);
   }
   const pulse = (o) => { if (!o.hi) return; o.hi.update(); if (o.cut) for (const s of o.shells) s.visible = false; };
+
+  // The scene sensors (measure.js: the ultrasonic's distance, what the AI camera sees) are measured here, every
+  // MEASURE_S and at once after the room changed, and their models show what was measured: in every scene (Build your
+  // own, the edge kit, the Virtual lab) and mode, with or without a live session, what the beam and the monitor show is
+  // what is in front of the sensor. A value set by hand (manual), an offline or faulty sensor shows its state as it is.
+  // The page still sends the measurements to the server in Run mode (mount.js measureTick); measured(id) gives them to a
+  // scene that sends them itself.
+  const MEASURE_S = 0.5;
+  let shownLayout = null, measureDue = true, measuredAt = -Infinity;
+  const measured = new Map(); // id → { field: value } (a new object only when a value changes)
+  function remeasure(t) {
+    if (!shownLayout || !needsScene(shownLayout)) { measured.clear(); return; }
+    measureDue = false; measuredAt = t;
+    const seen = new Set();
+    for (const m of measureScene({ THREE, scene: R.scene, layout: shownLayout, objectFor: (id) => objs.get(id)?.holder ?? null, hubObject: hub.root })) {
+      seen.add(m.id); const cur = measured.get(m.id);
+      if (cur?.[m.field] !== m.value) measured.set(m.id, { ...cur, [m.field]: m.value });
+    }
+    for (const id of [...measured.keys()]) if (!seen.has(id)) measured.delete(id);
+  }
+  // What a device's model shows: its state, with what was measured over it unless set by hand or not reading. Cached
+  // per device (a new object only when the state or the measurement changes).
+  const reads = (s) => s && !s.manual && s.status !== 'offline' && s.status !== 'fault';
+  function shownState(o, id, s) {
+    const m = measured.get(id); if (!m || !reads(s)) return s;
+    if (o.shownFrom !== s || o.shownM !== m) { o.shownFrom = s; o.shownM = m; o.shown = { ...s, ...m }; }
+    return o.shown;
+  }
 
   // Effects over devices (effects.js): the camera's boxes, the sensors' reading tags.
   const fx = createEffects({ THREE, scene: R.scene, entries: () => objs, hubObject: hub.root });
@@ -315,12 +345,13 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       pulse(hub);
       const cull = !!R.renderer && !!R.camera;
       if (cull) { R.camera.updateMatrixWorld(); pv.multiplyMatrices(R.camera.projectionMatrix, R.camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv); }
+      if (measureDue || t - measuredAt >= MEASURE_S || t < measuredAt) remeasure(t);
       for (const [id, o] of objs) {
-        const s = state?.[id] || (o.idle ||= { ...typeOf(o.type).initial, status: 'online' });
+        const s = shownState(o, id, state?.[id] || (o.idle ||= { ...typeOf(o.type).initial, status: 'online' }));
         if (cull && !KEEP_UPDATING.has(o.type) && !onScreen(o)) { pulse(o); continue; }
         o.model.update(s, t, env); pulse(o);
       }
-      fx.update(state, t);
+      fx.update(state, t, (id) => { const o = objs.get(id); return o ? shownState(o, id, state?.[id] || o.idle) : state?.[id]; });
       dealSlots();
     },
     reset() { for (const o of [hub, ...objs.values()]) if (o.hi) { o.cut = true; for (const s of o.shells) s.visible = false; } },
@@ -329,6 +360,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     desk, slotHints,
     effects: { get on() { return FX.on; }, set: setEffects, tagOf: fx.tagOf, boxesOf: fx.boxesOf },
     modelOf: (id) => objs.get(id)?.model ?? null,
+    measured: (id) => measured.get(id) ?? null,
     pickIds: () => ['hub', ...props.keys(), ...objs.keys()],
   };
 }

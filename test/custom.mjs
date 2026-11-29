@@ -380,11 +380,11 @@ export async function customChecks({ report, guardHits }) {
     set('kit_buzzer', { on: false }); set('kit_speaker', { playing: false }); run(0.3); ok(!rings('kit_buzzer') && !rings('kit_speaker'), 'quiet: no rings');
     // the ultrasonic: a beam as long as its distance, the hit point marked; no echo, no mark; offline, nothing
     const beam = () => named('kit_ultrasonic', 'ultrasonic_beam')[0], hitM = () => named('kit_ultrasonic', 'ultrasonic_hit')[0];
-    set('kit_ultrasonic', { distance_cm: 62 }); run(0.2);
+    set('kit_ultrasonic', { distance_cm: 62, manual: true }); run(0.2); // set by hand: shown as it is (else the room's own measurement)
     ok(shown(beam()) && Math.abs(beam().scale.z - 0.62) < 1e-6 && hitM().visible, `ultrasonic 62 cm: a 0.62 m beam, the hit marked (${beam().scale.z})`);
-    set('kit_ultrasonic', { distance_cm: 400 }); run(0.2); ok(beam().visible && !hitM().visible, 'ultrasonic 4 m (nothing): no hit mark');
+    set('kit_ultrasonic', { distance_cm: 400, manual: true }); run(0.2); ok(beam().visible && !hitM().visible, 'ultrasonic 4 m (nothing): no hit mark');
     set('kit_ultrasonic', { status: 'offline' }); run(0.2); ok(!beam().visible, 'ultrasonic offline: no beam');
-    set('kit_ultrasonic', { status: 'online', distance_cm: 62 }); run(0.2);
+    set('kit_ultrasonic', { status: 'online', distance_cm: 62, manual: true }); run(0.2);
     // the effects stay out of what the page measures and what the camera's picture shows
     const m1 = meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject });
     ok(beam().layers.mask === 2 && named('kit_camera', 'camera_view')[0].layers.mask === 2, 'effects are on layer 1 only (the AI camera\'s picture draws layer 0)');
@@ -393,7 +393,8 @@ export async function customChecks({ report, guardHits }) {
     const boxed = room.effects.boxesOf('kit_camera'), names = seen.split(', ');
     ok(boxed.length > 0 && boxed.every((id) => names.includes(meas.labelOf(L.devices.find((d) => d.id === id)?.type ?? 'hub'))), `camera "${seen}": boxes over ${boxed.join(', ')}`);
     ok(named('kit_camera', 'camera_view')[0].visible, 'camera: its view cone shows');
-    set('kit_camera', { objects: 'none' }); run(0.7); eq(room.effects.boxesOf('kit_camera'), [], 'camera sees none: no boxes');
+    set('kit_camera', { objects: 'none', manual: true }); run(0.7); eq(room.effects.boxesOf('kit_camera'), [], 'camera set by hand to see none: no boxes');
+    set('kit_camera', { manual: false });
     set('kit_camera', { objects: seen }); run(0.7);
     // a sensor's reading tag: on a change only, gone after it has been read
     ok(!room.effects.tagOf('kit_dht11')?.visible, 'DHT11: no tag for the reading it started with');
@@ -475,6 +476,32 @@ export async function customChecks({ report, guardHits }) {
     const psrc = (await import('node:fs')).readFileSync(new URL('../js/custom/placement.js', import.meta.url), 'utf8');
     ok(psrc.includes("(e.pointerType === 'mouse' && e.button !== 0)") && psrc.includes('pointers.size > 1'), 'a device takes only a left press (right-drag and two fingers move the view)');
   });
+  await check('scene sensors · what the ultrasonic and the camera show is what is in front of them, in any mode, before any server value; turned or moved, they follow; a hand value wins', need(ui, r3)(async ({ eq, ok }) => {
+    const [, , meas] = kitMods; if (meas.err) throw meas.err;
+    const { THREE, R, room } = await room3dOn(), { DESK } = lay;
+    // the ultrasonic on the desk facing +z (rot 0), the stepper 60 cm in front of it; no state from any server (Build mode)
+    const L0 = { v: 1, desk: lay.DESK_V, hub: { x: 0, z: -2.4 }, devices: [{ id: 'kit_ultrasonic', type: 'kit_ultrasonic', x: -1.0, z: DESK.z - 0.6, rot: 0 }, { id: 'kit_stepper', type: 'kit_stepper', x: -1.0, z: DESK.z + 0.0, rot: 0 }, { id: 'kit_camera', type: 'kit_camera', x: 0.8, z: DESK.z - 0.6, rot: 0 }] };
+    let t = 0; const run = (L, secs = 0.6) => { room.sync(L); for (let f = 0; f < secs * 30; f++) room.update({ env: { hour: 14 } }, (t += 1 / 30)); };
+    const beamOf = () => { let b = null; room.objectFor('kit_ultrasonic').traverse((x) => { if (x.name === 'ultrasonic_beam') b = x; }); return b; };
+    const truth = (L) => Object.fromEntries(meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject }).map((m) => [`${m.id}.${m.field}`, m.value]));
+    run(L0); const m0 = truth(L0)['kit_ultrasonic.distance_cm'];
+    ok(m0 > 20 && m0 < 60, `the stepper is measured in front of it (${m0} cm), not the catalog's 120`);
+    eq(room.measured('kit_ultrasonic')?.distance_cm, m0, 'the room measured it itself');
+    ok(Math.abs(beamOf().scale.z - m0 / 100) < 1e-6 && beamOf().visible, `the beam ends at it (${beamOf().scale.z.toFixed(2)} m)`);
+    // turned a quarter (rot 90, now facing +x, across the empty desk): the beam and the value follow
+    const L1 = lay.rotateDevice(L0, 'kit_ultrasonic'); run(L1); const m1 = truth(L1)['kit_ultrasonic.distance_cm'];
+    ok(m1 !== m0 && Math.abs(beamOf().scale.z - m1 / 100) < 1e-6, `turned: ${m1} cm, the beam the same`);
+    // moved 20 cm nearer the stepper (facing it again): nearer
+    const L2 = lay.moveDevice(L0, 'kit_ultrasonic', { x: -1.0, z: DESK.z - 0.4 }); run(L2); const m2 = truth(L2)['kit_ultrasonic.distance_cm'];
+    ok(m2 < m0 && Math.abs(m2 - (m0 - 20)) <= 3 && Math.abs(beamOf().scale.z - m2 / 100) < 1e-6, `moved 20 cm closer: ${m0} → ${m2} cm`);
+    // the camera's monitor and boxes: what it sees, with no server state
+    const seen = truth(L2)['kit_camera.objects'];
+    eq(room.measured('kit_camera')?.objects, seen, `the camera lists what is in its view ("${seen}")`);
+    // a hand value (manual) wins over the measurement; offline shows nothing
+    room.update({ env: { hour: 14 }, kit_ultrasonic: { distance_cm: 250, manual: true, status: 'online' } }, (t += 1 / 30));
+    ok(Math.abs(beamOf().scale.z - 2.5) < 1e-6, 'set by hand to 250 cm: the beam shows 250 cm');
+    room.update({ env: { hour: 14 }, kit_ultrasonic: { distance_cm: 120, status: 'offline' } }, (t += 1 / 30)); eq(beamOf().visible, false, 'offline: no beam');
+  }));
   await check('inventory · no "new" badge on any tile (every type, every category, the Virtual lab\'s extra types too); the ✓ "in your room" mark stays', async ({ eq, ok }) => {
     const inv = await import('../js/custom/inventory.js'), { CATALOG } = await import('../js/custom/catalog.js');
     // an element that takes anything: innerHTML is kept, every query gives another such element
