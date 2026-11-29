@@ -31,6 +31,7 @@ import { liveUiFor, createSessionWiring, dropGone } from './liveui.js';
 import { createEnvPanel } from './envpanel.js';
 import { measureScene, needsScene } from './measure.js';
 import { edgeKitLayout } from './presets.js';
+import { DESK, surfaceUnder, clampToDesk } from './layout.js';
 import { createKitAudio } from './kitaudio.js';
 import { createCamView, VIEW_W, VIEW_H } from './camview.js';
 
@@ -52,7 +53,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       <div class="modebar"><div class="seg" role="group" aria-label="Mode"><button type="button" data-mode="build" aria-pressed="false" disabled>${esc(C.build)}</button><button type="button" data-mode="run" aria-pressed="false" disabled>${esc(C.run)}</button></div><button class="btn small primary done" type="button" disabled>${esc(C.done)}</button></div>
       <div class="spacer"></div><a class="btn small secondary" href="#"><span class="back" aria-hidden="true">‹ </span>Scenes</a><nav class="social" aria-label="Follow NeuCharBox"><span class="social-label">Follow</span>${socialLinks()}</nav></header>
     <div class="stage custom" data-mode="check">
-      <div class="room"><canvas id="room"></canvas><div class="hint" id="hint">${esc(ORBIT_HINT)}</div><button class="reset" id="resetView" type="button" title="Reset view">⟲ view</button><div class="selbar" id="selbar" role="toolbar" aria-label="Selected device" hidden></div><div class="notice" id="notice" role="status" hidden></div><p class="empty-note" id="emptyNote" hidden></p><p class="changed-note" id="changedNote" role="status" hidden>${esc(C.changed)}</p></div>
+      <div class="room"><canvas id="room"></canvas><div class="hint" id="hint">${esc(ORBIT_HINT)}</div><div class="viewbtns"><button class="reset" id="resetView" type="button" title="Reset view">⟲ view</button><button class="reset" id="deskView" type="button" title="${esc(C.deskTitle)}">${esc(C.deskBtn)}</button></div><div class="selbar" id="selbar" role="toolbar" aria-label="Selected device" hidden></div><div class="notice" id="notice" role="status" hidden></div><p class="empty-note" id="emptyNote" hidden></p><p class="changed-note" id="changedNote" role="status" hidden>${esc(C.changed)}</p></div>
       <div class="status" id="status" hidden><span class="stext" id="statusText" role="status"></span><span class="clockctl" id="clockctl" hidden></span></div>
       <div class="side">
         <div class="inventory" id="inventory" hidden></div>
@@ -111,15 +112,23 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     };
     // An edge-kit module is a few centimetres on a bench: from across the room its display or LED is a dot. Picking one
     // (in the room or on its card) flies the camera to a close view of its bench, from the front; ⟲ view goes back.
-    let fly = null;
+    let fly = null, deskMode = false;
     function closeUp(id) {
       const d = controller?.layout.devices.find((x) => x.id === id), o = d && room3d.objectFor(id);
       if (!o || !d.type.startsWith('kit_')) return;
       const T = R.THREE, a = (d.rot * Math.PI) / 180;
-      const target = new T.Vector3(d.x, 0.66, d.z); // just over the breadboard
+      const target = new T.Vector3(d.x, o.position.y + 0.66, d.z); // just over the breadboard, on its bench or on the desk
       const pos = target.clone().add(new T.Vector3(0.1, 0.32, 0.55).applyAxisAngle(new T.Vector3(0, 1, 0), a));
       fly = { t0: performance.now(), from: [R.camera.position.clone(), R.controls.target.clone()], to: [pos, target] };
       R.controls.autoRotate = false; R.controls.minDistance = KIT_MIN_DISTANCE; // the room's own minimum (2 m) would stop it short
+    }
+    // Desk view: the workbench (layout.js DESK) from the front and above, close enough to work with its modules. The
+    // default after loading the edge-kit preset, and on opening a room with devices on the desk; ⟲ view goes back.
+    function deskView() {
+      const T = R.THREE, target = new T.Vector3(DESK.x, DESK.top + 0.05, DESK.z + 0.1);
+      const pos = target.clone().add(new T.Vector3(0, 1.45, 2.25));
+      fly = { t0: performance.now(), from: [R.camera.position.clone(), R.controls.target.clone()], to: [pos, target] };
+      R.controls.autoRotate = false; R.controls.minDistance = KIT_MIN_DISTANCE; deskMode = true;
     }
     function flyTick(now) {
       if (!fly) return;
@@ -261,14 +270,16 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       if (controller.mode === 'run' && controller.canBuild !== shownCanBuild) updateBar(); // a request started or ended
     });
     R.onPick((id) => { if (controller.mode === 'run' && scene) { wiring.panel?.select(scene.devices[id] ? id : null); ping(id); } });
-    $('resetView').onclick = () => { fly = null; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
+    $('deskView').onclick = deskView;
+    $('resetView').onclick = () => { fly = null; deskMode = false; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 
-    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = lastShot = 0; } });
+    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = lastShot = 0; },
+      limit: (id, p, from) => (deskMode && from && surfaceUnder(from) ? clampToDesk(p) : p) }); // in desk view a device on the desk stays on it
     inventory = createInventory(invEl, {
       onAdd: (type) => { const id = controller.add(type); if (id) placement.select(id); },
       onClear: () => { placement.clear(); controller.clear(); },
-      onPreset: () => { placement.clear(); controller.preset(edgeKitLayout()); },
+      onPreset: () => { placement.clear(); controller.preset(edgeKitLayout()); deskView(); },
       inRoom: () => new Set(controller.layout.devices.map((d) => d.type)),
       count: () => controller.layout.devices.length,
       note: $('emptyNote'),
@@ -276,6 +287,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     // Tapping or dragging in the room folds the phone sheet back down, so the room shows.
     $('room').addEventListener('pointerdown', () => inventory.open(false), { passive: true });
 
+    if (controller.layout.devices.some((d) => surfaceUnder(d))) deskView(); // a room built on the desk opens on it
     hooks = { scene: 'custom', controller, store, R, room3d, placement, inventory, tools, get live() { return controller.live; } };
     window.__ncb = hooks;
     showMode(controller.mode);

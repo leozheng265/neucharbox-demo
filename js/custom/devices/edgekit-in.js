@@ -580,7 +580,7 @@ export default {
   // ray (from kitEye, along +z) meets the top of the next kit bench in front. While it reads, faint rings leave the
   // transmitter, quicker the nearer the echo.
   kit_ultrasonic: {
-    icon: 'motion', size: 0.5,
+    icon: 'motion', size: 0.5, deskLift: 0.07, // it hangs on its bench's front edge: on the desk (no bench) it stands on the mat
     edit: [{ field: 'distance_cm', kind: 'slider', step: 1, unit: 'cm', label: '距离 distance' }, { field: 'manual', kind: 'switch', label: '手动 manual' }],
     format: (s) => `${Math.max(0, whole(s.distance_cm))} cm${manualTag(s)}`,
     control: false,

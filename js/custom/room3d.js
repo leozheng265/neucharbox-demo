@@ -16,9 +16,10 @@
 // for parts that show the daylight (the blinds' own pane). The page passes its `store` too; the room reads only the
 // state update() is given.
 import { typeOf } from './catalog.js';
-import { ROOM, WINDOW } from './layout.js';
+import { ROOM, WINDOW, DESK, surfaceUnder } from './layout.js';
 import { DEVICE_UI } from './devices/index.js';
-import { mergeMeshes } from './devices/kit.js';
+import { mergeMeshes, canvasTex } from './devices/kit.js';
+import { BENCH_TOP } from './devices/edgebench.js';
 import { START_HOUR } from './scene.js';
 
 const HX = ROOM.w / 2, HZ = ROOM.d / 2;
@@ -92,6 +93,27 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     return { root, ledMat: unit.ledMat, hi: null, shells: null, cut: false };
   })();
 
+  // The workbench (layout.js DESK): a steel-framed lab bench with a lower shelf and a green work mat with a 5 cm grid.
+  // Floor devices over it stand on the mat; an edge-kit module there leaves its own little bench out (place below).
+  const desk = (() => {
+    const T = DESK.top, mat = 0.004, board = 0.04, legH = T - mat - board;
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8E979E, metalness: 0.85, roughness: 0.35 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xD9C8A9, roughness: 0.6 });
+    const grid = canvasTex(THREE, (g, cw, ch) => {
+      g.fillStyle = '#2F6E5C'; g.fillRect(0, 0, cw, ch); g.strokeStyle = 'rgba(214,236,226,0.35)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(0, 1); g.lineTo(cw, 1); g.moveTo(1, 0); g.lineTo(1, ch); g.stroke();
+    }, 64, 64);
+    grid.repeat.set((DESK.w - 0.1) / 0.05, (DESK.d - 0.1) / 0.05);
+    const top = P.box(DESK.w, board, DESK.d, wood, 0, T - mat - board / 2, 0, 0.01); top.name = 'workbench_top';
+    const pad = P.box(DESK.w - 0.1, mat, DESK.d - 0.1, new THREE.MeshStandardMaterial({ map: grid, roughness: 0.85 }), 0, T - mat / 2, 0); pad.name = 'workbench_mat';
+    const legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => P.box(0.05, legH, 0.05, steel, sx * (DESK.w / 2 - 0.06), legH / 2, sz * (DESK.d / 2 - 0.06)));
+    const rails = [-1, 1].map((sz) => P.box(DESK.w - 0.12, 0.04, 0.03, steel, 0, T - mat - board - 0.03, sz * (DESK.d / 2 - 0.06)));
+    const frame = mergeMeshes(THREE, [...legs, ...rails], steel, { consume: true }); frame.name = 'workbench_frame';
+    const shelf = P.box(DESK.w - 0.14, 0.025, DESK.d - 0.14, wood, 0, 0.18, 0); shelf.name = 'workbench_shelf';
+    const root = P.group(top, pad, frame, shelf); root.name = 'workbench'; root.position.set(DESK.x, 0, DESK.z);
+    return root;
+  })();
+
   const objs = new Map(); // id → { type, holder, root, model, lights, idle, hi, shells, cut }
   let order = [], litKey = null; // the layout's device ids in order; what the slots were last dealt for
   function dealSlots() {
@@ -136,7 +158,10 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       h.position.set(d.x, ui.mountY ?? 1.4, d.z); h.rotation.set(0, left ? Math.PI / 2 : 0, 0);
       if (left) P.onWall(o.root, 1, 0, -HX); else P.onWall(o.root, 0, 1, -HZ);
     } else {
-      h.position.set(d.x, mount === 'ceiling' ? ROOM.h : 0, d.z); h.rotation.set(0, (d.rot * Math.PI) / 180, 0);
+      // on the desk: an edge-kit module leaves its own bench out (its parts sit BENCH_TOP up) and stands on the mat; anything else stands on it
+      const on = surfaceUnder(d), kit = !!o.root.getObjectByName('bench_top');
+      for (const n of ['bench_top', 'bench_frame']) { const b = o.root.getObjectByName(n); if (b) b.visible = !on; }
+      h.position.set(d.x, mount === 'ceiling' ? ROOM.h : on ? on.top - (kit ? BENCH_TOP : 0) + (ui.deskLift ?? 0) : 0, d.z); h.rotation.set(0, (d.rot * Math.PI) / 180, 0);
     }
   }
   function drop(id) {
@@ -200,6 +225,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     reset() { for (const o of [hub, ...objs.values()]) if (o.hi) { o.cut = true; for (const s of o.shells) s.visible = false; } },
     objectFor: (id) => (id === 'hub' ? hub.root : objs.get(id)?.holder ?? null),
     hubObject: hub.root,
+    desk,
     pickIds: () => ['hub', ...objs.keys()],
   };
 }

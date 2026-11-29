@@ -37,8 +37,15 @@ export function measureScene({ THREE, scene, layout, objectFor, hubObject }) {
   if (!devs.some((d) => SCENE_TYPES.has(d.type))) return out;
   scene.updateMatrixWorld(true);
   // the room's solid meshes: no tap proxies, highlight shells, sprites (glows, labels) or see-through effects
-  const solid = (m, self) => m.isMesh && !m.userData.proxy && !m.userData.isShell && !m.userData.noRaycast && !(m.material?.transparent && m.material.opacity < 0.3) && !isInside(m, self);
+  const shown = (m) => { for (let p = m; p; p = p.parent) if (!p.visible) return false; return true; }; // a kit module's bench is hidden on the desk
+  const solid = (m, self) => m.isMesh && shown(m) && !m.userData.proxy && !m.userData.isShell && !m.userData.noRaycast && !(m.material?.transparent && m.material.opacity < 0.3) && !isInside(m, self);
   const isInside = (m, root) => { for (let p = m; p; p = p.parent) if (p === root) return true; return false; };
+  // what is shown of a device (not its hidden bench on the desk, nor its unseen tap box): where the camera sees it
+  const shownBox = (obj) => {
+    const b = new THREE.Box3(), mb = new THREE.Box3();
+    obj.traverse((m) => { if (!m.isMesh || m.userData.proxy || !shown(m)) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
+    return b.isEmpty() ? new THREE.Box3().setFromObject(obj) : b;
+  };
   for (const d of devs) {
     if (!SCENE_TYPES.has(d.type)) continue;
     const root = objectFor(d.id); if (!root) continue;
@@ -54,7 +61,7 @@ export function measureScene({ THREE, scene, layout, objectFor, hubObject }) {
       const half = (CAMERA_FOV / 2) * (Math.PI / 180), seen = [];
       const look = (obj, type) => {
         if (!obj) return;
-        const c = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3()), v = c.sub(at), dist = v.length();
+        const c = shownBox(obj).getCenter(new THREE.Vector3()), v = c.sub(at), dist = v.length();
         if (dist < 0.05 || dist > CAMERA_RANGE) return;
         if (v.normalize().dot(fwd) < Math.cos(half)) return;
         seen.push({ dist, label: labelOf(type) });

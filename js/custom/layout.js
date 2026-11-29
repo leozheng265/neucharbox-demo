@@ -12,12 +12,41 @@ export const WINDOW = { x: 2.2, y: 1.55, ww: 1.8, wh: 1.36 };
 const HX = ROOM.w / 2, HZ = ROOM.d / 2, HUB_SIZE = 0.5, GRID = 0.5;
 const WIN_MARGIN = 0.04; // the window's casing stands 2.5 cm past its opening
 
+// The room's workbench: a fixed lab desk in the middle of the room, its work mat's top at `top`. A floor device whose
+// centre is over it stands on it (room3d.js lifts it; an edge-kit module there leaves its own little bench out). New
+// edge-kit modules go to a free spot on it; other new floor devices keep off it.
+export const DESK = { x: 0, z: -1.0, w: 2.4, d: 1.3, top: 0.9 };
+export const KIT_ON_DESK = 0.42; // an edge-kit module's footprint on the desk (its breadboard and parts), m
+const DESK_COLS = [-0.88, -0.44, 0, 0.44, 0.88], DESK_ROWS = [-0.42, 0, 0.42]; // the desk's spots, from its centre
+
 const num = (v) => (typeof v === 'number' && Number.isFinite(v));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 const mountOf = (type) => typeOf(type)?.mount ?? 'floor';
 
 export const emptyLayout = () => ({ v: 1, hub: { ...HUB_HOME }, devices: [] });
+
+export const onDesk = (p) => !!p && num(p.x) && num(p.z) && Math.abs(p.x - DESK.x) <= DESK.w / 2 + 1e-9 && Math.abs(p.z - DESK.z) <= DESK.d / 2 + 1e-9;
+// What a device stands on: the desk (a floor device over it) or null (the floor, a wall, the ceiling). The one place
+// that says so, for room3d.js, placement and measuring; a module attached to another object later answers here too.
+export const surfaceUnder = (d) => (d && mountOf(d.type) === 'floor' && onDesk(d) ? DESK : null);
+// A position kept on the desk's top, `margin` in from its edges (a device dragged in desk view stays on the desk).
+export const clampToDesk = (p, margin = 0.15) => ({ x: clamp(p.x, DESK.x - DESK.w / 2 + margin, DESK.x + DESK.w / 2 - margin), z: clamp(p.z, DESK.z - DESK.d / 2 + margin, DESK.z + DESK.d / 2 - margin) });
+// How far p is from the desk's edge (negative inside it).
+function deskGap(p) {
+  const dx = Math.abs(p.x - DESK.x) - DESK.w / 2, dz = Math.abs(p.z - DESK.z) - DESK.d / 2;
+  return dx > 0 || dz > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz);
+}
+const isKit = (type) => typeOf(type)?.category === 'Edge kit';
+// The first free spot of the desk's grid for an edge-kit module, or null when the desk is full.
+export function deskSpot(layout) {
+  const on = layout.devices.filter((d) => surfaceUnder(d));
+  for (const dz of DESK_ROWS) for (const dx of DESK_COLS) {
+    const p = { x: r4(DESK.x + dx), z: r4(DESK.z + dz) };
+    if (on.every((d) => Math.hypot(d.x - p.x, d.z - p.z) >= KIT_ON_DESK - 1e-9)) return p;
+  }
+  return null;
+}
 
 // Inside the room with a size/2 margin. A wall mount snaps to the nearer back wall (z = -3 or x = -4) and slides along it;
 // on the back wall it keeps off the window, on whichever side of it is nearer (the left when the right is too narrow).
@@ -42,7 +71,7 @@ export function freeSpot(layout, mount, size = 0.5, sizeOf = () => size) {
   const taken = [{ x: layout.hub.x, z: layout.hub.z, s: HUB_SIZE, m: 'hub' },
     ...layout.devices.map((d) => ({ x: d.x, z: d.z, s: sizeOf(d.type) ?? size, m: mountOf(d.type) }))]
     .filter((t) => !((mount === 'ceiling' && t.m === 'floor') || (mount === 'floor' && t.m === 'ceiling')));
-  const clearance = (p) => taken.reduce((c, t) => Math.min(c, Math.hypot(p.x - t.x, p.z - t.z) - (size + t.s) / 2), Infinity);
+  const clearance = (p) => taken.reduce((c, t) => Math.min(c, Math.hypot(p.x - t.x, p.z - t.z) - (size + t.s) / 2), mount === 'floor' ? deskGap(p) - size / 2 : Infinity); // a floor device keeps off the desk
   const cands = [];
   if (mount === 'wall') {
     for (let x = -HX + GRID; x <= HX - size / 2 + 1e-9; x += GRID) cands.push({ x, z: -HZ });
@@ -66,7 +95,7 @@ export function addDevice(layout, type, size = 0.5, sizeOf) {
   if (layout.devices.length >= MAX_DEVICES) return { layout, error: 'full' };
   const used = new Set(layout.devices.map((d) => d.id));
   let n = 1; while (used.has(idFor(type, n))) n++;
-  const id = idFor(type, n), p = freeSpot(layout, t.mount, size, sizeOf);
+  const id = idFor(type, n), p = (t.mount === 'floor' && isKit(type) && deskSpot(layout)) || freeSpot(layout, t.mount, size, sizeOf);
   const dev = { id, type, x: p.x, z: p.z, rot: t.mount === 'wall' ? wallRot(p) : 0 };
   return { layout: { ...layout, hub: { ...layout.hub }, devices: [...layout.devices.map((d) => ({ ...d })), dev] }, id };
 }

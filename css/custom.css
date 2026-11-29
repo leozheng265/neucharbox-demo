@@ -143,3 +143,6 @@
 .ent .kit-view { display: block; width: 100%; max-width: 176px; height: auto; aspect-ratio: 4 / 3; margin: 6px 0 2px; border-radius: 6px; background: #15171A; }
 .ent:has(.act-now) .ctl { display: none; } /* an edge-kit output: its action switch shows the state; no read-only switch beside it */
 .act.act-now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* the room's view buttons: ⟲ view and the desk view (js/custom/mount.js), side by side top left */
+.room .viewbtns { position: absolute; left: 10px; top: 10px; z-index: 2; display: flex; gap: 6px; }
+.room .viewbtns .reset { position: static; }

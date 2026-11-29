@@ -2,7 +2,7 @@
 // types: the module and its own parts (breadboard, jumper wires, the camera's Jetson and monitor) without the lab
 // bench, at about real size in metres (the 3D room draws modules at KIT_SCALE × real size; this file scales them back
 // down), its base at y = 0, facing +z. Then the preset room (presets.js edgeKitLayout) as the room shows it: the
-// 8 × 6 × 2.8 m shell, the hub on its stand and the 15 modules on their benches, at the room's own scale.
+// 8 × 6 × 2.8 m shell, the hub on its stand, the workbench and the 15 modules on it, at the room's own scale.
 // Each device's root node carries the catalog's description in its glTF `extras`: type id, English and Chinese name,
 // category, mount, its state fields (with the values shown in the file), what can be set by hand, and its actions
 // (verb, kind, description, JSON-schema parameters), so a reader of the file knows what the device does on the box.
@@ -17,6 +17,7 @@ import { KIT_SCALE, BENCH_TOP } from '../js/custom/devices/edgebench.js';
 import { typeOf, CATALOG } from '../js/custom/catalog.js';
 import { EDGE_KIT_TYPES, edgeKitLayout } from '../js/custom/presets.js';
 import { createRoom3d } from '../js/custom/room3d.js';
+import { DESK } from '../js/custom/layout.js';
 
 const logEl = document.getElementById('log');
 const log = (s) => { logEl.textContent += `\n${s}`; };
@@ -153,7 +154,7 @@ async function exportRoom() {
   scene.traverse((o) => { if (!ids.includes(o.name) && o.name !== 'neucharbox_hub' && !o.name) o.name = o.isMesh ? 'room_shell_part' : o.isLight ? 'room_light' : ''; });
   for (const c of scene.children) if (!ids.includes(c.name) && c.name !== 'neucharbox_hub') { c.traverse((o) => { o.userData = {}; }); if (!c.name || c.name === 'room_shell_part') c.name = 'room'; }
   scene.name = 'edge-kit-room';
-  scene.userData = { neucharbox: { room: { width: 8, depth: 6, height: 2.8, units: 'm' }, layout: 'presets.js edgeKitLayout()', devices: ids } };
+  scene.userData = { neucharbox: { room: { width: 8, depth: 6, height: 2.8, units: 'm' }, workbench: { ...DESK, units: 'm', node: 'workbench' }, layout: 'presets.js edgeKitLayout()', devices: ids } };
   const buf = await toGlb(scene, 512); // the floor's and walls' grain at 512 px: a quarter of the file at 1024
   return { buf, info: await check('edge-kit-room', buf, ids) };
 }

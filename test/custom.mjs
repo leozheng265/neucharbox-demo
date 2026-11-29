@@ -310,7 +310,8 @@ export async function customChecks({ report, guardHits }) {
     eq([...pre.EDGE_KIT_TYPES].sort(), [...kit].sort(), 'EDGE_KIT_TYPES');
     const back = lay.loadLayout({ getItem: () => JSON.stringify(L) });
     eq(back.devices.map((d) => [d.id, d.x, d.z]), L.devices.map((d) => [d.id, d.x, d.z]), 'loads as it is (no spot moved)');
-    for (const a of L.devices) for (const b of L.devices) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= (ui.DEVICE_UI[a.type].size + ui.DEVICE_UI[b.type].size) / 2, `${a.id} and ${b.id} overlap`);
+    for (const d of L.devices) ok(lay.surfaceUnder(d) === lay.DESK, `${d.id} stands on the desk`);
+    for (const a of L.devices) for (const b of L.devices) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= lay.KIT_ON_DESK - 1e-9, `${a.id} and ${b.id} overlap`);
     for (const d of L.devices) ok(Math.hypot(d.x - L.hub.x, d.z - L.hub.z) >= 0.5, `${d.id} is clear of the hub`);
   }));
   await check('edge kit · the room environment panel follows the world and sends one edit per release', async ({ eq, ok }) => {
@@ -329,7 +330,7 @@ export async function customChecks({ report, guardHits }) {
     const { THREE, R, room } = await room3dOn();
     const L = pre.edgeKitLayout(); room.sync(L);
     const got = Object.fromEntries(meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject }).map((m) => [m.field, m.value]));
-    ok(Number.isInteger(got.distance_cm) && got.distance_cm >= 60 && got.distance_cm <= 160, `the stepper's bench is about a metre away: ${got.distance_cm} cm`);
+    ok(Number.isInteger(got.distance_cm) && got.distance_cm >= 5 && got.distance_cm <= 80, `the stepper in front of it on the desk: ${got.distance_cm} cm`);
     ok(typeof got.objects === 'string' && got.objects !== 'none' && got.objects.length <= 120 && !/[\u2E80-\uFFFF]/u.test(got.objects), `the camera sees the benches in front of it: "${got.objects}"`);
     eq(meas.labelOf('soil_sensor'), 'potted plant', 'a COCO name where one fits');
     eq(meas.labelOf('kit_buzzer'), 'buzzer', 'else the English name');
@@ -360,6 +361,27 @@ export async function customChecks({ report, guardHits }) {
     const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
     ok(mount.includes("immediate: (d, a) => !!d.type?.startsWith('kit_') && switchAction(a)") && mount.includes('tools.state(store.state)'), 'mount.js: kit switches run at once and follow the state');
   }));
+  await check('desk · the workbench: kit modules go on it and leave their bench out, other devices keep off it, desk view keeps a drag on it', need(ui, r3)(async ({ eq, ok }) => {
+    const { DESK, deskSpot, surfaceUnder, clampToDesk, onDesk } = lay;
+    let L = lay.emptyLayout();
+    L = lay.addDevice(L, 'kit_pump').layout; L = lay.addDevice(L, 'kit_led').layout;
+    const [pump, led] = L.devices;
+    ok(surfaceUnder(pump) === DESK && surfaceUnder(led) === DESK && Math.hypot(pump.x - led.x, pump.z - led.z) >= lay.KIT_ON_DESK, 'new kit modules: free spots on the desk');
+    for (const t of ['floor_lamp', 'robot_vacuum', 'smart_speaker']) { L = lay.addDevice(L, t).layout; ok(!onDesk(L.devices.at(-1)), `a new ${t} keeps off the desk`); }
+    let full = lay.emptyLayout(); for (let i = 0; i < 15; i++) full = { ...full, devices: [...full.devices, { id: `kit_led_${i + 2}`, type: 'kit_led', ...deskSpot(full), rot: 0 }] };
+    eq(deskSpot(full), null, 'fifteen spots, then the desk is full');
+    const c = clampToDesk({ x: 9, z: -9 }); ok(onDesk(c) && c.x < DESK.x + DESK.w / 2 && c.z > DESK.z - DESK.d / 2, 'clampToDesk keeps a point on the desk');
+    eq(surfaceUnder({ type: 'blinds', x: DESK.x, z: DESK.z }), null, 'a wall device never stands on it');
+    const { R, room } = await room3dOn(), { BENCH_TOP } = await import('../js/custom/devices/edgebench.js');
+    ok(room.desk?.name === 'workbench' && R.scene.getObjectByName('workbench_mat'), 'the room has its workbench and mat');
+    room.sync(L);
+    const h = room.objectFor('kit_pump');
+    ok(Math.abs(h.position.y - (DESK.top - BENCH_TOP)) < 1e-9 && h.getObjectByName('bench_top').visible === false, 'a module on the desk: its bench hidden, its parts on the mat');
+    const moved = lay.moveDevice(L, 'kit_pump', { x: 3, z: 2 }); room.sync(moved);
+    ok(h.position.y === 0 && h.getObjectByName('bench_top').visible === true, 'moved off the desk: back on its own bench on the floor');
+    const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
+    ok(mount.includes('controller.preset(edgeKitLayout()); deskView();') && mount.includes('deskMode && from && surfaceUnder(from) ? clampToDesk(p) : p') && mount.includes("id=\"deskView\""), 'mount.js: the preset opens in desk view, a desk-view drag stays on the desk, a desk button');
+  }));
   await check('edge kit · the glTF export tool: three r186\'s own exporter, every kit type, the bench left out, kept out of the site', async ({ ok }) => {
     const { readFileSync } = await import('node:fs'), read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
     const exp = read('vendor/three/addons/exporters/GLTFExporter.js'), core = read('vendor/three/three.core.js'), tool = read('tools/export-glb.js'), sync = read('tools/sync-module.mjs');
@@ -379,7 +401,7 @@ export async function customChecks({ report, guardHits }) {
     for (const rot of [0, 90]) {
       holder.rotation.y = (rot * Math.PI) / 180; holder.updateMatrixWorld(true);
       const cam = cv.viewCamera(THREE, holder), dir = cam.getWorldDirection(new THREE.Vector3());
-      ok(Math.hypot(cam.position.x - d.x, cam.position.z - d.z) < 0.35 && cam.position.y > 0.6 && cam.position.y < 0.9, `rot ${rot}: at the camera on its bench (${cam.position.toArray().map((v) => v.toFixed(2))})`);
+      ok(Math.hypot(cam.position.x - d.x, cam.position.z - d.z) < 0.35 && cam.position.y > lay.DESK.top && cam.position.y < lay.DESK.top + 0.3, `rot ${rot}: at the camera on the desk (${cam.position.toArray().map((v) => v.toFixed(2))})`);
       const want = new THREE.Vector3(Math.sin(holder.rotation.y), 0, Math.cos(holder.rotation.y));
       ok(dir.dot(want) > 0.99, `rot ${rot}: looks along the device's +z`);
     }

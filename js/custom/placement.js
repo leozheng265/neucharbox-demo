@@ -1,9 +1,11 @@
 // Build and run mode in the 3D room: drag a device (or the hub) to move it, tap it to select it. Pointer events, so
 // mouse, pen and touch work alike. Run mode moves and rotates as build mode does (the live session stays: a move changes
 // nothing on the server), but its selection bar has no Remove: taking a device out is a device change, made in build mode.
-//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled?, removable?, onDragEnd? })
+//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled?, removable?, onDragEnd?, limit? })
 //     → { select(id), clear(), sync(layout), selected, dragging, dispose() }
 // onDragEnd(id) runs once a drag that moved the device has ended (mount.js measures the scene again then).
+// limit(id, pos, from) may change where a drag asks to go; `from` is where the device was when grabbed (mount.js keeps
+// a device that started on the desk on it while the camera is in desk view).
 // A pointerdown on a device's tap target turns the orbit controls off until its pointerup (the listener runs in the
 // capture phase on the room, so OrbitControls never sees the press). Past a 6 px slop the device follows the pointer:
 // a floor device and the hub over the floor plane, a wall device along the two back walls, a ceiling device over the
@@ -78,7 +80,7 @@ export function selection(layout, id, { remove = true } = {}) {
 
 // ---- the page side ----
 export function createPlacement({ R, room3d, controller, canvas, selbar = document.getElementById('selbar'),
-  enabled = () => controller.mode === 'build' || controller.mode === 'run', removable = () => controller.mode === 'build', onDragEnd = () => {} }) {
+  enabled = () => controller.mode === 'build' || controller.mode === 'run', removable = () => controller.mode === 'build', onDragEnd = () => {}, limit = (id, pos) => pos }) {
   const THREE = R.THREE, host = canvas.parentElement;
   const caster = new THREE.Raycaster(), ndc = new THREE.Vector2();
   selbar.innerHTML = `<span class="sel-name"></span><button class="btn small sel-rotate" type="button">${C.rotate}</button><button class="btn small sel-remove" type="button">${C.remove}</button>`;
@@ -146,7 +148,7 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
     if (!id) return; // empty space: the orbit controls take it; a tap there clears the selection (onUp)
     const mount = mountOf(id), dev = posOf(id), planeY = mount === 'wall' ? null : Math.min(ROOM.h, Math.max(0, point.y));
     const hit = hitOn(mount, ray.origin, ray.direction, planeY);
-    drag = { id, pointerId: e.pointerId, start: { x: e.clientX, y: e.clientY }, moved: false, mount, planeY, grab: hit && dev ? grabOffset(mount, dev, hit) : null };
+    drag = { id, pointerId: e.pointerId, start: { x: e.clientX, y: e.clientY }, moved: false, mount, planeY, grab: hit && dev ? grabOffset(mount, dev, hit) : null, from: dev ? { ...dev } : null };
     R.controls.enabled = false; canvas.style.cursor = ''; // the room's .dragging cursor, not the hover one
     try { canvas.setPointerCapture(e.pointerId); } catch { /* not capturable: the window listeners still end the drag */ }
   }
@@ -160,7 +162,7 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
     const ray = rayAt(e), hit = hitOn(drag.mount, ray.origin, ray.direction, drag.planeY);
     if (!hit) return;
     if (!drag.grab) { const dev = posOf(drag.id); if (dev) drag.grab = grabOffset(drag.mount, dev, hit); }
-    pending = dragTo(drag.mount, hit, drag.grab);
+    pending = limit(drag.id, dragTo(drag.mount, hit, drag.grab), drag.from);
     if (!raf) raf = requestAnimationFrame(flush);
   }
   function onUp(e) {
