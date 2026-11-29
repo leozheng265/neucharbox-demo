@@ -149,6 +149,9 @@ export const PUMP_FILL_S = 30, PUMP_REST_S = 12;
 // The stepper's pointer follows its angle at most this fast (°/s), and at least STEP_MIN_DPS: a jump in the state (the
 // box sets the angle at once) still turns it, a tween in the page's store is followed without lag.
 export const STEP_MIN_DPS = 120;
+// What the 4-digit display shows for its number field: digits typed as text exactly as typed ("0042"), a whole number
+// without leading zeros (42), both at most four digits; anything else as a number, kept to 0–9999.
+export const tmDigits = (v) => (typeof v === 'string' && /^[0-9]{1,4}$/.test(v) ? v : String(Math.max(0, Math.min(9999, Math.round(num(v))))));
 const deg360 = (v) => ((Math.round(num(v)) % 360) + 360) % 360;
 
 export default {
@@ -317,11 +320,11 @@ export default {
 
   // The TM1637 4-digit module (0.56" red display) on a clear acrylic easel: blue PCB, black display with a colon, a
   // right-angle 4-pin header (CLK DIO VCC GND) on its left edge. The digits are drawn on a canvas as real 7-segment
-  // digits, the unlit segments faintly visible; the number is right-aligned without leading zeros.
+  // digits, the unlit segments faintly visible; right-aligned, the typed digits exactly ("0042") or a number without leading zeros (tmDigits).
   kit_tm1637: {
     icon: 'display', size: 0.5,
     edit: [{ field: 'on', kind: 'switch', label: 'display', action: 'show' }],
-    format: (s) => (s.on ? `shows ${Math.max(0, Math.min(9999, Math.round(num(s.number))))}` : 'blank'),
+    format: (s) => (s.on ? `shows ${tmDigits(s.number)}` : 'blank'),
     active: (s) => !!s.on,
     control: { kind: 'switch', field: 'on' },
     model({ THREE, P, M }) {
@@ -381,7 +384,7 @@ export default {
         root,
         update(s, t) {
           const on = !!s.on && s.status !== 'offline';
-          const key = on ? String(Math.max(0, Math.min(9999, Math.round(num(s.number))))).padStart(4, ' ') : '    ';
+          const key = on ? tmDigits(s.number).padStart(4, ' ') : '    ';
           if (key !== shown) { shown = key; draw(key.split('')); }
           led.set(s, t, 0xFF3A2A, 1.4);
         },

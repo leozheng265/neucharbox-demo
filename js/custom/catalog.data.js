@@ -4830,14 +4830,20 @@ export default {
           "verb": "show",
           "kind": "Write",
           "outcome": "confirmed",
-          "description": "Show a whole number from 0 to 9999 on {ref}. It has four digits and cannot show a decimal point or a minus sign.",
+          "description": "Show up to four digits on {ref}: text of the digits 0 to 9 only (\"0042\" keeps its zeros), or a whole number from 0 to 9999. It cannot show a decimal point, a minus sign or letters.",
           "parameters": {
             "type": "object",
             "properties": {
               "number": {
-                "type": "integer",
+                "type": [
+                  "string",
+                  "integer"
+                ],
+                "pattern": "^[0-9]{1,4}$",
+                "maxLength": 4,
                 "minimum": 0,
-                "maximum": 9999
+                "maximum": 9999,
+                "description": "1 to 4 digits, 0-9"
               }
             },
             "required": [

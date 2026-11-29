@@ -847,6 +847,30 @@ export async function liveChecks({ report, initialOf, guardHits }) {
     eq([actionLabel({ verb: 'show', name: 'show_kit_tm1637' }), actionLabel({ verb: 'read', name: 'read_soil_sensor_2' }), actionLabel({ verb: 'set_lamp', name: 'set_lamp' }), actionLabel({ verb: 'go' })], ['Show', 'Read', 'Set lamp', 'Go'], 'a per-device name: the verb alone; a scene action named as its verb: unchanged');
   });
 
+  await check('tools · the 4-digit display\'s show: a digit box (0–9 only, at most 4, leading zeros kept), no slider; empty → no Show', async () => {
+    const { typeOf } = await import('../js/custom/catalog.js'), { digitsOf, onlyDigits } = await import('../js/engine/livetools.js');
+    const t = typeOf('kit_tm1637'), show = t.actions.find((a) => a.verb === 'show'), p = show.parameters.properties.number;
+    eq(digitsOf(p), { min: 1, max: 4 }, 'the catalog\'s show takes 1 to 4 digits');
+    eq([digitsOf({ type: 'string' }), digitsOf({ type: 'integer', pattern: '^[0-9]{1,4}$' }), digitsOf({ type: 'string', pattern: '^[a-z]+$' })], [null, null, null], 'only a digits pattern on a string');
+    eq([onlyDigits('12a3', 4), onlyDigits('０4-2 x1', 4), onlyDigits('123456', 4), onlyDigits(42, 4), onlyDigits('', 4)], ['123', '421', '1234', '42', ''], 'only 0–9 survive, at most 4');
+    const r = toolsRig(), dev = { id: 'x', name: '4-digit display 数码管', status: 'online', faultModes: [], actions: t.actions.map((a) => ({ ...a, name: `${a.verb}_kit_tm1637` })) };
+    r.tools.devices([dev]); r.tools.controls({ enabled: true, acting: null });
+    const row = r.slots.x.all('act').find((a) => a.dataset.verb === 'show'), box = row.one('ap-digitbox'), go = row.one('act-go');
+    ok(box && !row.one('ap-range') && !row.one('ap-num'), 'a digit box, no slider or number field');
+    eq([box.type, box.getAttribute('inputmode'), box.dataset.max, box.value], ['text', 'numeric', '4', ''], 'a numeric text box, 4 at most, empty');
+    eq([go.textContent, go.disabled], ['Show', true], 'empty: Show is off');
+    go.click(); eq(r.runs.length, 0, '... and does nothing');
+    box.value = '0a0-4 2'; box.oninput(); eq(box.value, '0042', 'typed or pasted: the digits are kept, the rest dropped');
+    eq(go.disabled, false, 'with digits: Show is on');
+    go.click(); eq(r.runs.at(-1), ['x', 'show', { number: '0042' }], 'it shows exactly the typed digits, as text');
+    box.value = '98765'; box.oninput(); eq(box.value, '9876', 'four digits at most');
+    box.value = 'abc0042'; box.oninput(); eq(box.value, '0042', 'a paste with letters first: its digits (no native cap cuts it before the filter)');
+    eq(r.slots.x.all('act').map((a) => [a.dataset.verb, a.one('act-go').textContent]), [['show', 'Show'], ['clear', 'Clear']], 'still one control per thing it does: Show and Clear');
+    const { default: OUT, tmDigits } = await import('../js/custom/devices/edgekit-out.js');
+    eq([tmDigits('0042'), tmDigits('7'), tmDigits(42), tmDigits(12345), tmDigits('12a'), tmDigits(null)], ['0042', '7', '42', '9999', '0', '0'], 'the display: typed digits exactly, a number without leading zeros');
+    eq([OUT.kit_tm1637.format({ on: true, number: '0042' }), OUT.kit_tm1637.format({ on: true, number: 42 }), OUT.kit_tm1637.format({ on: false, number: '0042' })], ['shows 0042', 'shows 42', 'blank'], 'its card line');
+  });
+
   await check('tools · an immediate action (a switch): no button, a flip runs it at once, its controls follow the state', () => {
     const pump = { id: 'x', type: 'kit_pump', name: 'Water pump', status: 'online', faultModes: [], actions: [
       { verb: 'set', name: 'set_x', kind: 'write', description: 'Turn it on or off.', parameters: { type: 'object', properties: { on: { type: 'boolean' }, color: { type: 'string', enum: ['red', 'green'] } }, required: ['on'] } },

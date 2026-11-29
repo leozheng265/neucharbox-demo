@@ -9,8 +9,9 @@
 //     folded        start with the section folded to its head line (phones)
 //     sections      elements a scene adds at the top of the body (Build your own: its room environment, envpanel.js)
 // Controls per parameter (parameters.properties): an enum → a select; a boolean → a switch; a number or integer with
-// a minimum and a maximum → a slider with its value, without them → a number field; a string → a text field. An action
-// with no parameters is just its button. Everything is built with createElement and textContent: the server's text
+// a minimum and a maximum → a slider with its value, without them → a number field; a string → a text field; digits
+// (a string whose pattern is ^[0-9]{1,n}$, the 4-digit display's show) → a digit box that takes 0–9 only, at most n,
+// its button off while it is empty. An action with no parameters is just its button. Everything is built with createElement and textContent: the server's text
 // (names, descriptions, results, event lines) is never parsed as HTML.
 import { LIVE_COPY as C, actionLabel } from './live.js';
 
@@ -20,6 +21,16 @@ const words = (k) => String(k).replace(/_/g, ' ');
 const STEPS = [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100];
 const stepFor = (p, min, max) => (p.type === 'integer' ? 1 : finite(p.multipleOf) ? p.multipleOf : STEPS.find((s) => (max - min) / s <= 100) ?? 1);
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const typesOf = (p) => (Array.isArray(p?.type) ? p.type : [p?.type]);
+// A digits parameter: { min, max } digits from its pattern ^[0-9]{min,max}$ (maxLength caps max), else null.
+export function digitsOf(p) {
+  if (!typesOf(p).includes('string') || typeof p.pattern !== 'string') return null;
+  const m = /^\^\[0-9\]\{(\d+),(\d+)\}\$$/.exec(p.pattern); if (!m) return null;
+  const max = finite(p.maxLength) ? Math.min(p.maxLength, Number(m[2])) : Number(m[2]);
+  return { min: Math.max(1, Number(m[1])), max };
+}
+// Only the digits of `text`, at most `max` of them (what the digit box keeps of a keystroke or a paste).
+export const onlyDigits = (text, max) => String(text ?? '').replace(/[^0-9]/g, '').slice(0, max);
 const round = (v, step) => Math.round(Math.round(v / step) * step * 1e6) / 1e6;
 
 // An action that is a switch: its parameters are booleans and choices only, one boolean at least (set {on, color?}).
@@ -84,7 +95,7 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
   const cards = new Map(); // id → { slot, rows: Map(verb → { go, res, label }) }
   // One control per parameter: { row, el (the input), value(), set(v) }. changed() runs after the visitor changes it.
   function paramControl(key, p, required, changed = () => {}) {
-    const row = el('span', `ap ap-${p.enum ? 'enum' : p.type || 'any'}`), lab = el('span', 'ap-lab', words(key));
+    const row = el('span', `ap ap-${p.enum ? 'enum' : digitsOf(p) ? 'digits' : typesOf(p)[0] || 'any'}`), lab = el('span', 'ap-lab', words(key));
     row.dataset.param = key;
     if (required) row.dataset.required = 'true';
     if (Array.isArray(p.enum) && p.enum.length) {
@@ -95,6 +106,18 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
       s.onchange = () => changed();
       row.append(lab, s);
       return { row, el: s, value: () => p.enum[Number(s.value)], set: (v) => { const i = p.enum.indexOf(v); if (i >= 0 && s.value !== String(i)) s.value = String(i); } };
+    }
+    const dg = digitsOf(p);
+    if (dg) {
+      // no native maxLength: it would cut a paste ("abc0042") before the filter sees its digits; the filter caps at dg.max
+      const input = el('input', 'ap-text ap-digitbox'); input.type = 'text'; input.dataset.max = String(dg.max); input.setAttribute('aria-label', words(key));
+      input.setAttribute('inputmode', 'numeric'); input.setAttribute('pattern', `[0-9]{${dg.min},${dg.max}}`); input.setAttribute('autocomplete', 'off');
+      input.placeholder = '0'.repeat(dg.max); input.value = typeof p.default === 'string' ? onlyDigits(p.default, dg.max) : '';
+      // a key that is not a digit never lands (the caret stays put); a paste, a drop or a longer insert keeps only its digits
+      input.addEventListener?.('beforeinput', (e) => { if (typeof e.data === 'string' && e.data.length === 1 && /[^0-9]/.test(e.data)) e.preventDefault(); });
+      input.oninput = () => { const v = onlyDigits(input.value, dg.max); if (v !== input.value) input.value = v; sync(); };
+      row.append(lab, input);
+      return { row, el: input, value: () => input.value, ok: () => input.value.length >= dg.min, set: (v) => { if (typeof v === 'string' || finite(v)) { input.value = onlyDigits(v, dg.max); sync(); } } };
     }
     if (p.type === 'boolean') {
       const sw = btn('sw ap-sw'); sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', words(key));
@@ -157,7 +180,7 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
         const go = r.go = btn('btn small act-go', label);
         if (a.description) go.title = a.description;
         go.setAttribute('aria-label', `${d.name}: ${label}`);
-        go.onclick = () => { if (!go.disabled) run(); };
+        go.onclick = () => { if (!go.disabled && ctls.every(([, c]) => !c.ok || c.ok())) run(); };
         row.appendChild(go);
       }
       row.appendChild(res);
@@ -173,7 +196,7 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
     for (const [id, c] of cards) for (const [verb, r] of c.rows) {
       const mine = !!acting && acting.id === id && acting.verb === verb;
       if (r.now) { for (const [, c] of r.ctls) c.el.disabled = !enabled; r.row.classList.toggle('running', mine); if (mine) r.row.setAttribute('aria-busy', 'true'); else r.row.removeAttribute('aria-busy'); continue; }
-      r.go.disabled = !enabled; r.go.classList.toggle('running', mine); r.go.textContent = mine ? C.running : r.label;
+      r.go.disabled = !enabled || r.ctls.some(([, c]) => c.ok && !c.ok()); /* an empty digit box: nothing to show */ r.go.classList.toggle('running', mine); r.go.textContent = mine ? C.running : r.label;
       if (mine) r.go.setAttribute('aria-busy', 'true'); else r.go.removeAttribute('aria-busy');
     }
     plantBtn.disabled = !enabled || !devSel.value || !modeSel.value;
