@@ -31,7 +31,7 @@ function stand(THREE, P, M, { bw = 0.3, bd = 0.1, bx = 0, bz = -0.13 } = {}) {
 // Collects solid-colour parts and merges them, at done(parent), into one matte and one metal vertex-coloured mesh.
 // Parts are placed in the coordinates of the parent they will be merged into.
 function tinted(THREE, { side = THREE.FrontSide } = {}) {
-  const mats = new Map(), flat = [], metal = [];
+  const mats = new Map(), flat = [], metal = [], wires = [];
   const matOf = (hex) => { let m = mats.get(hex); if (!m) mats.set(hex, (m = new THREE.MeshStandardMaterial({ color: hex }))); return m; };
   const put = (geo, hex, x, y, z, list) => { const m = new THREE.Mesh(geo, matOf(hex)); m.position.set(x, y, z); list.push(m); return m; };
   return {
@@ -40,11 +40,13 @@ function tinted(THREE, { side = THREE.FrontSide } = {}) {
     mbox: (w, h, d, hex, x, y, z) => put(new THREE.BoxGeometry(w, h, d), hex, x, y, z, metal),
     mcyl: (rt, rb, h, hex, x, y, z, seg = 12) => put(new THREE.CylinderGeometry(rt, rb, h, seg), hex, x, y, z, metal),
     geo: (geo, hex, x, y, z, shiny = false) => put(geo, hex, x, y, z, shiny ? metal : flat),
-    wire(points, hex, r = 0.0022, seg = 20) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), seg, r, 5), matOf(hex)); flat.push(m); return m; },
+    wire(points, hex, r = 0.0022, seg = 20) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), seg, r, 5), matOf(hex)); wires.push(m); return m; },
     done(parent) {
       const out = [];
       if (flat.length) out.push(mergeMeshes(THREE, flat, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.08, side }), { tint: true, consume: true }));
       if (metal.length) out.push(mergeMeshes(THREE, metal, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.85, side }), { tint: true, consume: true }));
+      // the jumper wires and cables on their own (a module on the robot car leaves them out: room3d.js)
+      if (wires.length) { const w = mergeMeshes(THREE, wires, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.08, side }), { tint: true, consume: true }); w.name = 'jumper_wires'; out.push(w); }
       for (const m of out) parent.add(m);
       for (const m of mats.values()) m.dispose();
       return out;
@@ -523,7 +525,7 @@ export default {
       // the ribbon: from the camera's bottom edge down and back to the CSI connector
       b.wire([[cx, cy - ch / 2, cz - 0.001], [cx, BENCH_TOP + 0.02, cz - 0.004], [cx - 0.02, BENCH_TOP + 0.012, cz - 0.05], [kx, top + 0.02, kz + 0.02], [kx, top + 0.008, kz]], 0xE6E0CC, 0.0028, 24);
       // the monitor on its kickstand at the back right
-      const mon = new THREE.Group(); mon.position.set(0.11, BENCH_TOP, -0.1); mon.rotation.set(-0.2, -0.25, 0, 'YXZ'); root.add(mon); // tilted back, then turned toward the middle
+      const mon = new THREE.Group(); mon.name = 'monitor'; mon.position.set(0.11, BENCH_TOP, -0.1); mon.rotation.set(-0.2, -0.25, 0, 'YXZ'); root.add(mon); // tilted back, then turned toward the middle
       const mb = tinted(THREE), SW = 0.2, SH = 0.118;
       mb.box(SW + 0.016, SH + 0.018, 0.012, 0x15171A, 0, 0.012 + (SH + 0.018) / 2, 0);
       mb.box(0.1, 0.08, 0.006, 0x15171A, 0, 0.04, -0.03).rotation.x = 0.55;
@@ -615,14 +617,17 @@ export default {
       const meshMat = new THREE.MeshStandardMaterial({ map: mesh, roughness: 0.6, metalness: 0.5 });
       for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.CircleGeometry(er * 0.97, 24), meshMat); m.position.set(s * ex, cy, fz + ed + 0.0003); m.receiveShadow = true; root.add(m); }
       root.userData.kitEye = [0, cy, fz + ed];
+      // the sensor itself (board and cans), for a slot on the robot car: its back goes against the car's bracket (room3d.js)
+      root.userData.mountBox = [-w / 2, cy - h / 2, zb - PCB_T / 2, w / 2, cy + h / 2, fz + ed];
       b.mbox(9 * mm, 4 * mm, 3.5 * mm, 0xD5D8DB, 0, cy - 6 * mm, fz + 1.75 * mm); // the crystal (upside down: under the cans' centre line)
       const tips = header(b, 4, [0, cy + h / 2 + 1.25 * mm, zb], 'x', [0, 1, 0]);
       [WIRE.black, WIRE.green, WIRE.yellow, WIRE.red].forEach((hex, i) => jumper(b, tips[i], [0, 1, 0], [(i - 1.5) * 0.03, bz + 0.035], hex, { lift: 0.02, kick: 0.012 }));
-      // the 5 mm status LED standing in the breadboard
-      const lx = 0.11, lz = bz;
-      for (const s of [-1, 1]) b.mbox(0.0008, 0.008, 0.0008, TIN, lx + s * 0.0013, BOARD_TOP + 0.004, lz);
-      b.cyl(0.0052, 0.0052, 0.0016, 0xBFD9C4, lx, BOARD_TOP + 0.0088, lz, 14);
-      const led = statusLed(THREE, root, { at: [lx, BOARD_TOP + 0.0128, lz], r: 0.0045, size: 0.045 });
+      // the 5 mm status LED standing in the breadboard (a group of its own: it stays with the breadboard, off the car)
+      const lx = 0.11, lz = bz, ledGroup = new THREE.Group(), lb = tinted(THREE); ledGroup.name = 'breadboard_led'; root.add(ledGroup);
+      for (const s of [-1, 1]) lb.mbox(0.0008, 0.008, 0.0008, TIN, lx + s * 0.0013, BOARD_TOP + 0.004, lz);
+      lb.cyl(0.0052, 0.0052, 0.0016, 0xBFD9C4, lx, BOARD_TOP + 0.0088, lz, 14);
+      lb.done(ledGroup);
+      const led = statusLed(THREE, ledGroup, { at: [lx, BOARD_TOP + 0.0128, lz], r: 0.0045, size: 0.045 });
       led.mesh.scale.y = 1.3;
       b.done(root);
       // the pulse rings: thin tori in front of the transmitter (on the right, the board being upside down), outward and fading

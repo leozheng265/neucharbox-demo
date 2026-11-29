@@ -1,8 +1,9 @@
 // The edge kit's models as binary glTF (tools/export-glb.html; run by tools/export-glb.mjs). For each of the 15 kit
 // types: the module and its own parts (breadboard, jumper wires, the camera's Jetson and monitor) without the lab
 // bench, at about real size in metres (the 3D room draws modules at KIT_SCALE × real size; this file scales them back
-// down), its base at y = 0, facing +z. Then the preset room (presets.js edgeKitLayout) as the room shows it: the
-// 8 × 6 × 2.8 m shell, the hub on its stand, the workbench and the 15 modules on it, at the room's own scale.
+// down), its base at y = 0, facing +z. The robot car chassis (assembly.js) the same way, its slots in its extras. Then
+// the preset room (presets.js edgeKitLayout) as the room shows it: the 8 × 6 × 2.8 m shell, the hub on its stand, the
+// workbench with the modules and the robot car on it (three modules mounted), at the room's own scale.
 // Each device's root node carries the catalog's description in its glTF `extras`: type id, English and Chinese name,
 // category, mount, its state fields (with the values shown in the file), what can be set by hand, and its actions
 // (verb, kind, description, JSON-schema parameters), so a reader of the file knows what the device does on the box.
@@ -18,6 +19,8 @@ import { typeOf, CATALOG } from '../js/custom/catalog.js';
 import { EDGE_KIT_TYPES, edgeKitLayout } from '../js/custom/presets.js';
 import { createRoom3d } from '../js/custom/room3d.js';
 import { DESK } from '../js/custom/layout.js';
+import { CHASSIS } from '../js/custom/assembly.js';
+import { chassisModel } from '../js/custom/devices/chassis.js';
 
 const logEl = document.getElementById('log');
 const log = (s) => { logEl.textContent += `\n${s}`; };
@@ -148,21 +151,49 @@ async function exportRoom() {
   for (const d of L.devices) {
     const h = room.objectFor(d.id); h.name = d.id; ids.push(d.id);
     nameParts(h, d.id);
-    cleanUserData(h, { ...extrasFor(d.type, d.id, state[d.id]), layout: { x: d.x, z: d.z, rotDeg: d.rot } });
+    cleanUserData(h, { ...extrasFor(d.type, d.id, state[d.id]), layout: { x: d.x, z: d.z, rotDeg: d.rot, ...(d.mount ? { mountedOn: d.mount.to, slot: d.mount.slot } : {}) } });
   }
   const hub = room.hubObject ?? room.objectFor('hub'); if (hub) { hub.name = 'neucharbox_hub'; nameParts(hub, 'hub'); cleanUserData(hub, { neucharbox: { id: 'hub', name: 'NeuCharBox', nameZh: 'NeuCharBox 盒子' } }); }
   scene.traverse((o) => { if (!ids.includes(o.name) && o.name !== 'neucharbox_hub' && !o.name) o.name = o.isMesh ? 'room_shell_part' : o.isLight ? 'room_light' : ''; });
   for (const c of scene.children) if (!ids.includes(c.name) && c.name !== 'neucharbox_hub') { c.traverse((o) => { o.userData = {}; }); if (!c.name || c.name === 'room_shell_part') c.name = 'room'; }
+  for (const q of L.props ?? []) { const o = room.objectFor(q.id); o.name = q.id; o.userData = chassisExtras(q.id, L.devices.filter((d) => d.mount?.to === q.id)); } // the robot car and what is mounted on it
   scene.name = 'edge-kit-room';
   scene.userData = { neucharbox: { room: { width: 8, depth: 6, height: 2.8, units: 'm' }, workbench: { ...DESK, units: 'm', node: 'workbench' }, layout: 'presets.js edgeKitLayout()', devices: ids } };
   const buf = await toGlb(scene, 512); // the floor's and walls' grain at 512 px: a quarter of the file at 1024
   return { buf, info: await check('edge-kit-room', buf, ids) };
 }
 
+// The robot car chassis (assembly.js): not a device, a prop the modules mount on. Its extras list its slots, what each
+// takes, and (in the room) what is in them.
+function chassisExtras(id, mounted = []) {
+  const [en, zh] = [CHASSIS.name.replace(/[\u2E80-\uFFFF].*$/u, '').trim(), CHASSIS.name.replace(/^[^\u2E80-\uFFFF]*/u, '').trim()];
+  return {
+    neucharbox: {
+      id, type: CHASSIS.type, name: en, nameZh: zh, category: 'Edge kit', prop: true,
+      note: 'A static robot car chassis (no box functions, not an edge device). Modules mount in its slots; each stays its own device.',
+      slots: CHASSIS.slots.map((sl) => ({ name: sl.name, position: [sl.x, sl.y, sl.z], anchor: sl.anchor, accepts: sl.accepts, mounted: mounted.find((d) => d.mount.slot === sl.name)?.id ?? null })),
+    },
+  };
+}
+async function exportChassis() {
+  const { root: model } = chassisModel({ THREE });
+  const root = new THREE.Group(); root.name = 'chassis'; root.scale.setScalar(1 / KIT_SCALE); root.add(model); model.name = 'chassis_model';
+  model.traverse((o) => { if (o.name.startsWith('slot_')) o.visible = false; });
+  cleanUserData(root, { ...chassisExtras('chassis'), drawnScale: KIT_SCALE, note: 'Exported at 1/drawnScale of the 3D room size: about real size, in metres.' });
+  const out = new THREE.Scene(); out.name = 'chassis'; out.add(root);
+  const buf = await toGlb(out);
+  const g = await loader.parseAsync(buf.slice(0), ''); let meshes = 0; g.scene.traverse((o) => { if (o.isMesh) meshes++; });
+  let slots = null; g.scene.traverse((o) => { slots ||= o.userData?.neucharbox?.slots ?? null; });
+  if (!meshes || slots?.length !== CHASSIS.slots.length) throw new Error('chassis: no meshes or slot extras');
+  const size = new THREE.Box3().setFromObject(g.scene).getSize(new THREE.Vector3()).toArray().map((v) => Math.round(v * 1000) / 1000);
+  return { buf, info: { meshes, triangles: 0, size } };
+}
+
 const done = [], failed = [];
 for (const type of EDGE_KIT_TYPES) {
   try { const { buf, info } = await exportDevice(type); await save(`${type}.glb`, buf, info); done.push({ file: `${type}.glb`, bytes: buf.byteLength, ...info }); } catch (e) { failed.push(`${type}: ${e.message}`); log(`FAILED ${type}: ${e.stack || e}`); }
 }
+try { const { buf, info } = await exportChassis(); await save('chassis.glb', buf, info); done.push({ file: 'chassis.glb', bytes: buf.byteLength, ...info }); } catch (e) { failed.push(`chassis: ${e.message}`); log(`FAILED chassis: ${e.stack || e}`); }
 try { const { buf, info } = await exportRoom(); await save('edge-kit-room.glb', buf, info); done.push({ file: 'edge-kit-room.glb', bytes: buf.byteLength, ...info }); } catch (e) { failed.push(`room: ${e.message}`); log(`FAILED room: ${e.stack || e}`); }
 log(failed.length ? `${failed.length} failed` : `all ${done.length} files exported (catalog v${CATALOG.version ?? '?'})`);
 window.__exportResult = { done, failed };

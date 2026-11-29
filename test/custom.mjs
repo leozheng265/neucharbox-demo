@@ -302,7 +302,7 @@ export async function customChecks({ report, guardHits }) {
 
   // The edge kit (边缘设备套件): its preset room, the room environment panel and what the page measures in the scene.
   const kitMods = await Promise.all(['../js/custom/presets.js', '../js/custom/envpanel.js', '../js/custom/measure.js', '../js/custom/scene.js'].map((p) => import(p).catch((e) => ({ err: e }))));
-  await check('edge kit · the preset room holds all 15 modules, valid and clear of each other', need(ui)(({ eq, ok }) => {
+  await check('edge kit · the preset room holds all 15 modules, valid and clear of each other', need(ui)(async ({ eq, ok }) => {
     const [pre] = kitMods; if (pre.err) throw pre.err;
     const L = pre.edgeKitLayout(), kit = types().filter((t) => t.category === 'Edge kit').map((t) => t.type);
     eq(kit.length, 15, 'the catalog has 15 edge-kit types');
@@ -310,8 +310,11 @@ export async function customChecks({ report, guardHits }) {
     eq([...pre.EDGE_KIT_TYPES].sort(), [...kit].sort(), 'EDGE_KIT_TYPES');
     const back = lay.loadLayout({ getItem: () => JSON.stringify(L) });
     eq(back.devices.map((d) => [d.id, d.x, d.z]), L.devices.map((d) => [d.id, d.x, d.z]), 'loads as it is (no spot moved)');
-    for (const d of L.devices) ok(lay.surfaceUnder(d) === lay.DESK, `${d.id} stands on the desk`);
-    for (const a of L.devices) for (const b of L.devices) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= lay.KIT_ON_DESK - 1e-9, `${a.id} and ${b.id} overlap`);
+    const onCar = L.devices.filter((d) => d.mount), onDeskNow = L.devices.filter((d) => !d.mount);
+    eq(onCar.map((d) => [d.id, d.mount.to, d.mount.slot]), [['kit_ultrasonic', 'chassis', 'front'], ['kit_camera', 'chassis', 'top'], ['kit_dht11', 'chassis', 'deck_left']], 'the car carries the ultrasonic, the camera and the DHT11');
+    eq(L.props?.map((q) => q.type), ['chassis'], 'one robot car'); ok(lay.surfaceUnder(L.props[0]) === lay.DESK, 'the car stands on the desk');
+    for (const d of onDeskNow) ok(lay.surfaceUnder(d) === lay.DESK, `${d.id} stands on the desk`);
+    for (const a of onDeskNow) { for (const b of onDeskNow) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= lay.KIT_ON_DESK - 1e-9, `${a.id} and ${b.id} overlap`); ok(!(await import('../js/custom/assembly.js')).inFootprint(L.props[0], a, 0.15), `${a.id} clear of the car`); }
     for (const d of L.devices) ok(Math.hypot(d.x - L.hub.x, d.z - L.hub.z) >= 0.5, `${d.id} is clear of the hub`);
   }));
   await check('edge kit · the room environment panel follows the world and sends one edit per release', async ({ eq, ok }) => {
@@ -330,7 +333,7 @@ export async function customChecks({ report, guardHits }) {
     const { THREE, R, room } = await room3dOn();
     const L = pre.edgeKitLayout(); room.sync(L);
     const got = Object.fromEntries(meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject }).map((m) => [m.field, m.value]));
-    ok(Number.isInteger(got.distance_cm) && got.distance_cm >= 5 && got.distance_cm <= 80, `the stepper in front of it on the desk: ${got.distance_cm} cm`);
+    ok(Number.isInteger(got.distance_cm) && got.distance_cm >= 20 && got.distance_cm <= 90, `from the car's front, the stepper ahead of it on the desk: ${got.distance_cm} cm`);
     ok(typeof got.objects === 'string' && got.objects !== 'none' && got.objects.length <= 120 && !/[\u2E80-\uFFFF]/u.test(got.objects), `the camera sees the benches in front of it: "${got.objects}"`);
     eq(meas.labelOf('soil_sensor'), 'potted plant', 'a COCO name where one fits');
     eq(meas.labelOf('kit_buzzer'), 'buzzer', 'else the English name');
@@ -380,7 +383,71 @@ export async function customChecks({ report, guardHits }) {
     const moved = lay.moveDevice(L, 'kit_pump', { x: 3, z: 2 }); room.sync(moved);
     ok(h.position.y === 0 && h.getObjectByName('bench_top').visible === true, 'moved off the desk: back on its own bench on the floor');
     const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
-    ok(mount.includes('controller.preset(edgeKitLayout()); deskView();') && mount.includes('deskMode && from && surfaceUnder(from) ? clampToDesk(p) : p') && mount.includes("id=\"deskView\""), 'mount.js: the preset opens in desk view, a desk-view drag stays on the desk, a desk button');
+    ok(mount.includes('controller.preset(edgeKitLayout()); deskView();') && mount.includes('deskMode && from && (from.mount || surfaceUnder(from)) ? clampToDesk(') && mount.includes("id=\"deskView\""), 'mount.js: the preset opens in desk view, a desk-view drag stays on the desk, a desk button');
+  }));
+  // Assembly (assembly.js): the robot car chassis and its slots.
+  const asm = await import('../js/custom/assembly.js').catch((e) => ({ err: e }));
+  await check('assembly · slot rules: what mounts where, and what never mounts on the car', need(asm)(({ eq, ok }) => {
+    const { canMount, mountable, CHASSIS } = asm;
+    for (const t of ['kit_pump', 'kit_tds', 'kit_stepper']) ok(!mountable(t), `${t} never mounts on the car`);
+    eq(CHASSIS.slots.filter((s) => canMount('kit_ultrasonic', s.name)).map((s) => s.name), ['front'], 'the ultrasonic: the front bracket only');
+    eq(CHASSIS.slots.filter((s) => canMount('kit_camera', s.name)).map((s) => s.name), ['top'], 'the camera: on top only');
+    eq(CHASSIS.slots.filter((s) => canMount('kit_speaker', s.name)).map((s) => s.name), ['rear'], 'the speaker: the rear deck only');
+    eq(CHASSIS.slots.filter((s) => canMount('kit_dht11', s.name)).map((s) => s.name), ['deck_left', 'deck_right', 'rear'], 'a small sensor: the deck');
+    ok(!canMount('floor_lamp', 'top') && !canMount('kit_camera', 'nope'), 'no other device, no unknown slot');
+    const s = asm.slotPose({ x: 1, z: 2, rot: 90 }, 'front');
+    ok(Math.abs(s.x - 1.4) < 1e-9 && Math.abs(s.z - 2) < 1e-9 && s.rot === 90, 'a slot turns with the car (rot 90: its front at +x)');
+  }));
+  await check('assembly · attach, detach, drop into a slot or off the car, the car moves its modules, save and load', need(asm)(({ eq, ok }) => {
+    let L = lay.addDevice(lay.emptyLayout(), 'kit_dht11').layout;
+    L = lay.addDevice(L, 'kit_pump').layout; L = lay.addDevice(L, 'kit_ultrasonic').layout;
+    const r = lay.addProp(L); L = r.layout; const car = lay.propOf(L, r.id);
+    ok(r.id === 'chassis' && lay.surfaceUnder(car) === lay.DESK, 'a new car goes on the desk');
+    const near = (id, slot) => { const p = asm.slotPose(lay.propOf(L, 'chassis'), slot); return lay.moveDevice(L, id, { x: p.x + 0.05, z: p.z }); };
+    let d = lay.dropDevice(near('kit_dht11', 'deck_right'), 'kit_dht11');
+    eq([d.result, d.layout.devices.find((x) => x.id === 'kit_dht11').mount], ['mounted', { to: 'chassis', slot: 'deck_right' }], 'dropped near a free slot that takes it: mounted there');
+    L = d.layout;
+    d = lay.dropDevice(near('kit_pump', 'deck_left'), 'kit_pump');
+    const pump = d.layout.devices.find((x) => x.id === 'kit_pump');
+    ok(d.result === 'refused' && !pump.mount && !asm.inFootprint(car, pump, 0) && lay.surfaceUnder(pump) === lay.DESK, 'the pump over the car: refused, back on the desk');
+    d = lay.dropDevice(near('kit_ultrasonic', 'deck_left'), 'kit_ultrasonic');
+    eq(d.layout.devices.find((x) => x.id === 'kit_ultrasonic').mount ?? null, null, 'the ultrasonic near a deck slot: not mounted there (only the front)');
+    L = lay.attach(L, 'kit_ultrasonic', 'chassis', 'front');
+    eq(lay.attach(L, 'kit_pump', 'chassis', 'rear'), L, 'attach refuses what the slot does not take');
+    L = lay.moveProp(L, 'chassis', { x: car.x - 0.3, z: car.z }); L = lay.rotateProp(L, 'chassis');
+    const q = lay.propOf(L, 'chassis');
+    for (const [id, slot] of [['kit_dht11', 'deck_right'], ['kit_ultrasonic', 'front']]) { const dv = L.devices.find((x) => x.id === id), p = asm.slotPose(q, slot); eq([dv.x, dv.z, dv.rot], [p.x, p.z, p.rot], `${id} follows the car`); }
+    eq(lay.rotateDevice(L, 'kit_dht11').devices.find((x) => x.id === 'kit_dht11').rot, L.devices.find((x) => x.id === 'kit_dht11').rot, 'a mounted module keeps its slot\'s turn');
+    ok(!lay.moveDevice(L, 'kit_dht11', { x: 0, z: 0 }).devices.find((x) => x.id === 'kit_dht11').mount, 'dragged by hand: it leaves its slot');
+    const store = { v: null, getItem() { return this.v; }, setItem(k, v) { this.v = v; } };
+    lay.saveLayout(store, L); const back = lay.loadLayout(store);
+    eq([back.props, back.devices.map((x) => [x.id, x.mount?.slot ?? null])], [L.props, L.devices.map((x) => [x.id, x.mount?.slot ?? null])], 'saved and loaded with the car and its mounts');
+    const bad = JSON.parse(store.v); bad.devices.find((x) => x.id === 'kit_pump').mount = { to: 'chassis', slot: 'rear' }; bad.devices.find((x) => x.id === 'kit_dht11').mount = { to: 'nope', slot: 'deck_left' };
+    store.v = JSON.stringify(bad); const fixed = lay.loadLayout(store);
+    ok(!fixed.devices.find((x) => x.id === 'kit_pump').mount && !fixed.devices.find((x) => x.id === 'kit_dht11').mount, 'a mount that no longer holds is dropped on load');
+    const gone = lay.removeProp(L, 'chassis');
+    ok(!gone.props.length && gone.devices.every((x) => !x.mount && lay.surfaceUnder(x)), 'taking the car away puts its modules back on the desk');
+    eq(lay.devicesForSession(L), lay.devicesForSession(gone), 'mounting never changes the session\'s devices');
+  }));
+  await check('assembly · on the car: no breadboard, wires or monitor; measured from the car (ultrasonic ahead of it, camera from its deck)', need(ui, r3, asm)(async ({ eq, ok }) => {
+    const [pre, , meas] = kitMods, { THREE, R, room } = await room3dOn();
+    const L = pre.edgeKitLayout(); room.sync(L);
+    const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+    for (const id of ['kit_ultrasonic', 'kit_camera', 'kit_dht11']) {
+      const h = room.objectFor(id), hidden = ['breadboard', 'jumper_wires', 'bench_top'].flatMap((n) => { const out = []; h.traverse((x) => { if (x.name === n && shown(x)) out.push(n); }); return out; });
+      eq(hidden, [], `${id} on the car shows no breadboard, wires or bench`);
+    }
+    ok(!shown(room.objectFor('kit_camera').getObjectByName('monitor')), 'the camera leaves its monitor off the car');
+    R.scene.updateMatrixWorld(true);
+    const car = lay.propOf(L, 'chassis'), front = asm.slotPose(car, 'front'), { at, fwd } = meas.eyeOf(THREE, room.objectFor('kit_ultrasonic'));
+    ok(Math.hypot(at.x - front.x, at.z - front.z) < 0.08 && fwd.x < -0.99, `the ultrasonic looks out of the car's front (${at.toArray().map((v) => v.toFixed(2))})`);
+    const got = (lay2) => Object.fromEntries(meas.measureScene({ THREE, scene: R.scene, layout: lay2, objectFor: room.objectFor, hubObject: room.hubObject }).map((m) => [m.field, m.value]));
+    const a = got(L);
+    const turned = lay.rotateProp(lay.rotateProp(L, 'chassis'), 'chassis'); room.sync(turned); const b = got(turned);
+    ok(a.distance_cm < 100 && b.distance_cm > a.distance_cm, `turning the car turns what its ultrasonic measures: ${a.distance_cm} → ${b.distance_cm} cm`);
+    ok(a.objects !== b.objects, `and what its camera sees: "${a.objects}" → "${b.objects}"`);
+    const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
+    ok(mount.includes("if (controller.drop(id) === 'refused') say(C.cantMount);") && mount.includes('room3d.slotHints(hintsFor(id))') && mount.includes('extra: [{ type: CHASSIS.type'), 'mount.js: slot hints while dragging, the drop, the refusal hint, the chassis tile');
   }));
   await check('edge kit · the glTF export tool: three r186\'s own exporter, every kit type, the bench left out, kept out of the site', async ({ ok }) => {
     const { readFileSync } = await import('node:fs'), read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -406,7 +473,7 @@ export async function customChecks({ report, guardHits }) {
       ok(dir.dot(want) > 0.99, `rot ${rot}: looks along the device's +z`);
     }
     const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
-    ok(mount.includes('camTick(performance.now())') && mount.includes("now - lastShot < 1000") && mount.includes('onDragEnd: () => { lastMeasure = lastShot = 0; }'), 'mount.js: at most once a second, at once after a drop');
+    ok(mount.includes('camTick(performance.now())') && mount.includes("now - lastShot < 1000") && mount.includes('room3d.slotHints([]); lastMeasure = lastShot = 0;'), 'mount.js: at most once a second, at once after a drop');
   }));
 
   await check('ui · screens in the room never print "100%" (every text drawn on a model canvas, at every edit max)', need(ui, r3)(async ({ ok }) => {
@@ -754,7 +821,7 @@ export async function customChecks({ report, guardHits }) {
     const place = src('placement.js'), mount = src('mount.js'), cp = await import('../js/custom/copy.js');
     ok(place.includes("enabled = () => controller.mode === 'build' || controller.mode === 'run'"), 'placement is on in build and run mode');
     ok(place.includes("removable = () => controller.mode === 'build'") && place.includes('selection(controller.layout, id, { remove: removable() })'), 'Remove only in build mode');
-    ok(mount.includes('onDragEnd: () => { lastMeasure = lastShot = 0; }') && mount.includes('placement?.dragging ||'), 'mount.js: no measuring mid-drag, at once after the drop');
+    ok(mount.includes('room3d.slotHints([]); lastMeasure = lastShot = 0;') && mount.includes('placement?.dragging ||'), 'mount.js: no measuring mid-drag, at once after the drop');
     ok(mount.includes("if (controller?.mode === 'run') placement?.select(id)"), 'a card pick in run mode selects the device (its Rotate)');
     eq(typeof cp.CUSTOM_COPY.runHint, 'string', 'a run-mode hint');
     const pl2 = await import('../js/custom/placement.js'), lay2 = await import('../js/custom/layout.js');

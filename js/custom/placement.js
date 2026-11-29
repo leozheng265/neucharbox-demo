@@ -1,9 +1,10 @@
 // Build and run mode in the 3D room: drag a device (or the hub) to move it, tap it to select it. Pointer events, so
 // mouse, pen and touch work alike. Run mode moves and rotates as build mode does (the live session stays: a move changes
 // nothing on the server), but its selection bar has no Remove: taking a device out is a device change, made in build mode.
-//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled?, removable?, onDragEnd?, limit? })
+//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled?, removable?, onDragEnd?, onDrag?, limit? })
 //     → { select(id), clear(), sync(layout), selected, dragging, dispose() }
-// onDragEnd(id) runs once a drag that moved the device has ended (mount.js measures the scene again then).
+// onDragEnd(id) runs once a drag that moved the device has ended (mount.js measures the scene again then, and drops it
+// into a robot-car slot); onDrag(id) after each step of a drag (mount.js shows the free slots that take it).
 // limit(id, pos, from) may change where a drag asks to go; `from` is where the device was when grabbed (mount.js keeps
 // a device that started on the desk on it while the camera is in desk view).
 // A pointerdown on a device's tap target turns the orbit controls off until its pointerup (the listener runs in the
@@ -20,6 +21,7 @@
 import { typeOf, nameOf } from './catalog.js';
 import { ROOM } from './layout.js';
 import { CUSTOM_COPY as C } from './copy.js';
+import { CHASSIS } from './assembly.js';
 
 const HX = ROOM.w / 2, HZ = ROOM.d / 2;
 export const TAP_SLOP = 6; // px, as the renderer's own tap test
@@ -73,14 +75,15 @@ export const isTap = (a, b, slop = TAP_SLOP) => Math.hypot(b.x - a.x, b.y - a.y)
 // remove: false leaves Remove out (run mode).
 export function selection(layout, id, { remove = true } = {}) {
   if (id === 'hub') return { id, name: 'NeuCharBox', rotate: false, remove: false };
+  if (layout?.props?.some((q) => q.id === id)) return { id, name: CHASSIS.name, rotate: true, remove: !!remove }; // the robot car
   const d = layout?.devices?.find((x) => x.id === id), t = d && typeOf(d.type);
   if (!t) return null;
-  return { id, name: nameOf(d.type, d.id).name, rotate: t.mount !== 'wall', remove: !!remove };
+  return { id, name: nameOf(d.type, d.id).name, rotate: t.mount !== 'wall' && !d.mount, remove: !!remove }; // a module on the car keeps its slot's turn
 }
 
 // ---- the page side ----
 export function createPlacement({ R, room3d, controller, canvas, selbar = document.getElementById('selbar'),
-  enabled = () => controller.mode === 'build' || controller.mode === 'run', removable = () => controller.mode === 'build', onDragEnd = () => {}, limit = (id, pos) => pos }) {
+  enabled = () => controller.mode === 'build' || controller.mode === 'run', removable = () => controller.mode === 'build', onDragEnd = () => {}, onDrag = () => {}, limit = (id, pos) => pos }) {
   const THREE = R.THREE, host = canvas.parentElement;
   const caster = new THREE.Raycaster(), ndc = new THREE.Vector2();
   selbar.innerHTML = `<span class="sel-name"></span><button class="btn small sel-rotate" type="button">${C.rotate}</button><button class="btn small sel-remove" type="button">${C.remove}</button>`;
@@ -89,8 +92,9 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
   const pointers = new Set();
   let drag = null, press = null, selected = null, pending = null, raf = 0, hoverRaf = 0, hoverEv = null;
 
-  const mountOf = (id) => (id === 'hub' ? 'floor' : typeOf(controller.layout.devices.find((d) => d.id === id)?.type)?.mount ?? 'floor');
-  const posOf = (id) => (id === 'hub' ? { ...controller.layout.hub, rot: 0 } : controller.layout.devices.find((d) => d.id === id) || null);
+  const propOf = (id) => controller.layout.props?.find((q) => q.id === id) ?? null;
+  const mountOf = (id) => (id === 'hub' || propOf(id) ? 'floor' : typeOf(controller.layout.devices.find((d) => d.id === id)?.type)?.mount ?? 'floor');
+  const posOf = (id) => (id === 'hub' ? { ...controller.layout.hub, rot: 0 } : propOf(id) || controller.layout.devices.find((d) => d.id === id) || null);
   function rayAt(e) {
     const r = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -127,6 +131,7 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
     if (!pending || !drag) return;
     const p = pending; pending = null;
     if (drag.id === 'hub') controller.moveHub(p); else controller.move(drag.id, p);
+    onDrag(drag.id);
   }
   function endDrag(e, tapped) {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }

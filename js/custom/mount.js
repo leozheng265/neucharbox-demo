@@ -31,7 +31,10 @@ import { liveUiFor, createSessionWiring, dropGone } from './liveui.js';
 import { createEnvPanel } from './envpanel.js';
 import { measureScene, needsScene } from './measure.js';
 import { edgeKitLayout } from './presets.js';
-import { DESK, surfaceUnder, clampToDesk } from './layout.js';
+import { DESK, surfaceUnder, clampToDesk, nearestSlot, slotTaken, isProp } from './layout.js';
+import { CHASSIS, canMount, mountable } from './assembly.js';
+import { chassisModel } from './devices/chassis.js';
+import { DEVICE_UI } from './devices/index.js';
 import { createKitAudio } from './kitaudio.js';
 import { createCamView, VIEW_W, VIEW_H } from './camview.js';
 
@@ -117,7 +120,10 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       const d = controller?.layout.devices.find((x) => x.id === id), o = d && room3d.objectFor(id);
       if (!o || !d.type.startsWith('kit_')) return;
       const T = R.THREE, a = (d.rot * Math.PI) / 180;
-      const target = new T.Vector3(d.x, o.position.y + 0.66, d.z); // just over the breadboard, on its bench or on the desk
+      // the middle of what shows of it (on its bench, on the desk or in its slot on the car)
+      const b = new T.Box3(), mb = new T.Box3(); o.updateMatrixWorld(true);
+      o.traverse((m) => { if (!m.isMesh || m.userData.proxy) return; for (let p = m; p; p = p.parent) if (!p.visible) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
+      const target = b.isEmpty() ? new T.Vector3(d.x, o.position.y + 0.66, d.z) : b.getCenter(new T.Vector3());
       const pos = target.clone().add(new T.Vector3(0.1, 0.32, 0.55).applyAxisAngle(new T.Vector3(0, 1, 0), a));
       fly = { t0: performance.now(), from: [R.camera.position.clone(), R.controls.target.clone()], to: [pos, target] };
       R.controls.autoRotate = false; R.controls.minDistance = KIT_MIN_DISTANCE; // the room's own minimum (2 m) would stop it short
@@ -163,8 +169,8 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     function fillThumbs() {
       clearTimeout(thumbTimer); thumbTimer = 0;
       if (!inventory) return;
-      thumbs ||= createThumbs({ THREE: R.THREE, parts: partsMod });
-      for (const t of tileOrder()) {
+      thumbs ||= createThumbs({ THREE: R.THREE, parts: partsMod, makeModel: (type, ctx) => (type === CHASSIS.type ? chassisModel(ctx) : DEVICE_UI[type].model(ctx)) });
+      for (const t of [...tileOrder(), CHASSIS]) {
         if (thumbsDone.has(t.type)) continue;
         thumbs.get(t.type).then((url) => { if (url && !torn) { thumbsDone.add(t.type); inventory.setThumb(t.type, url); } });
       }
@@ -274,13 +280,30 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     $('resetView').onclick = () => { fly = null; deskMode = false; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 
-    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = lastShot = 0; },
-      limit: (id, p, from) => (deskMode && from && surfaceUnder(from) ? clampToDesk(p) : p) }); // in desk view a device on the desk stays on it
+    // Assembly (assembly.js): while a module is dragged, the robot car's free slots that take it show, the one it would
+    // snap to brighter; let go near one and it mounts there, over the car with no slot for it and it goes back on the desk.
+    function hintsFor(id) {
+      const L = controller.layout, d = L.devices.find((x) => x.id === id);
+      if (!d || !mountable(d.type) || !L.props?.length) return [];
+      const near = nearestSlot(L, id), out = [];
+      for (const q of L.props) for (const s of CHASSIS.slots) if (canMount(d.type, s.name) && !slotTaken(L, q.id, s.name, id)) out.push({ prop: q.id, slot: s.name, near: near?.prop === q.id && near.slot === s.name });
+      return out;
+    }
+    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'),
+      onDrag: (id) => room3d.slotHints(hintsFor(id)),
+      onDragEnd: (id) => {
+        room3d.slotHints([]); lastMeasure = lastShot = 0;
+        if (controller.drop(id) === 'refused') say(C.cantMount);
+        placement.select(id); // the selection bar follows what it became (no Rotate on the car)
+      },
+      // in desk view a device or the car that starts on the desk stays on it (the car its whole length in)
+      limit: (id, p, from) => (deskMode && from && (from.mount || surfaceUnder(from)) ? clampToDesk(p, isProp(controller.layout, id) ? CHASSIS.length / 2 : 0.15) : p) });
     inventory = createInventory(invEl, {
       onAdd: (type) => { const id = controller.add(type); if (id) placement.select(id); },
       onClear: () => { placement.clear(); controller.clear(); },
       onPreset: () => { placement.clear(); controller.preset(edgeKitLayout()); deskView(); },
-      inRoom: () => new Set(controller.layout.devices.map((d) => d.type)),
+      inRoom: () => new Set([...controller.layout.devices.map((d) => d.type), ...(controller.layout.props ?? []).map((q) => q.type)]),
+      extra: [{ type: CHASSIS.type, name: CHASSIS.name, category: 'Edge kit', icon: CHASSIS.icon }],
       count: () => controller.layout.devices.length,
       note: $('emptyNote'),
     });

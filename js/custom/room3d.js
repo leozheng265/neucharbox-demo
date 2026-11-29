@@ -20,6 +20,8 @@ import { ROOM, WINDOW, DESK, surfaceUnder } from './layout.js';
 import { DEVICE_UI } from './devices/index.js';
 import { mergeMeshes, canvasTex } from './devices/kit.js';
 import { BENCH_TOP } from './devices/edgebench.js';
+import { CHASSIS, slotOf, slotPose } from './assembly.js';
+import { chassisModel, slotMarker } from './devices/chassis.js';
 import { START_HOUR } from './scene.js';
 
 const HX = ROOM.w / 2, HZ = ROOM.d / 2;
@@ -151,8 +153,44 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     objs.set(d.id, o);
     return o;
   }
-  function place(o, d, mount, ui) {
+  // What a kit module shows where it stands: everything on the floor (its own little bench), no bench on the desk, and
+  // on the robot car only the module itself (mechanical only: no breadboard, jumper wires or the camera's monitor).
+  const DESK_HIDE = ['bench_top', 'bench_frame'];
+  const CAR_HIDE = [...DESK_HIDE, 'breadboard', 'breadboard_channel', 'breadboard_rail_red', 'breadboard_rail_blue', 'breadboard_led', 'jumper_wires', 'monitor'];
+  function showFor(o, where) {
+    const hide = new Set(where === 'car' ? CAR_HIDE : where === 'desk' ? DESK_HIDE : []);
+    o.root.traverse((x) => { if (CAR_HIDE.includes(x.name)) x.visible = !hide.has(x.name); });
+  }
+  // The module's shown parts in its holder's frame, once: where a slot's anchor point is on it. A model can name its own
+  // (root.userData.mountBox [x0, y0, z0, x1, y1, z1]: the ultrasonic, whose bracket reaches back over its bench).
+  function carBox(o) {
+    if (o.carBox) return o.carBox;
+    const mb0 = o.root.userData.mountBox;
+    if (Array.isArray(mb0)) return (o.carBox = new THREE.Box3(new THREE.Vector3(...mb0.slice(0, 3)), new THREE.Vector3(...mb0.slice(3))));
+    const h = o.holder, keep = [h.position.clone(), h.rotation.clone()];
+    h.position.set(0, 0, 0); h.rotation.set(0, 0, 0); h.updateMatrixWorld(true);
+    const b = new THREE.Box3(), mb = new THREE.Box3();
+    o.root.traverse((m) => {
+      if (!m.isMesh || m.userData.proxy) return;
+      for (let a = m; a && a !== h; a = a.parent) if (!a.visible) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld));
+    });
+    h.position.copy(keep[0]); h.rotation.copy(keep[1]);
+    return (o.carBox = b);
+  }
+  function place(o, d, mount, ui, layout) {
     const h = o.holder;
+    const q = d.mount && (layout?.props ?? []).find((x) => x.id === d.mount.to), slot = q && slotOf(d.mount.slot);
+    if (slot) {
+      // in its slot on the robot car: the slot's anchor point of the module on the slot, turned as the car and slot are
+      showFor(o, 'car');
+      const b = carBox(o), sp = slotPose(q, slot), a = (sp.rot * Math.PI) / 180, base = surfaceUnder(q)?.top ?? 0;
+      const ax = (b.min.x + b.max.x) / 2, az = slot.anchor === 'back' ? b.min.z : (b.min.z + b.max.z) / 2, ay = slot.anchor === 'back' ? (b.min.y + b.max.y) / 2 : b.min.y;
+      h.position.set(sp.x - (ax * Math.cos(a) + az * Math.sin(a)), base + sp.y - ay, sp.z - (-ax * Math.sin(a) + az * Math.cos(a)));
+      h.rotation.set(0, a, 0);
+      return;
+    }
     if (mount === 'wall') {
       const left = d.rot === 90;
       h.position.set(d.x, ui.mountY ?? 1.4, d.z); h.rotation.set(0, left ? Math.PI / 2 : 0, 0);
@@ -160,7 +198,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     } else {
       // on the desk: an edge-kit module leaves its own bench out (its parts sit BENCH_TOP up) and stands on the mat; anything else stands on it
       const on = surfaceUnder(d), kit = !!o.root.getObjectByName('bench_top');
-      for (const n of ['bench_top', 'bench_frame']) { const b = o.root.getObjectByName(n); if (b) b.visible = !on; }
+      showFor(o, on ? 'desk' : 'floor');
       h.position.set(d.x, mount === 'ceiling' ? ROOM.h : on ? on.top - (kit ? BENCH_TOP : 0) + (ui.deskLift ?? 0) : 0, d.z); h.rotation.set(0, (d.rot * Math.PI) / 180, 0);
     }
   }
@@ -184,15 +222,40 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     objs.delete(id);
   }
 
+  // The robot car chassis (assembly.js): props of the layout, each with a marker per slot (hidden: slotHints shows them).
+  const props = new Map(); // id → { root, marks: Map(slot name → mesh) }
+  function syncProps(layout) {
+    const want = new Map((layout.props ?? []).map((q) => [q.id, q]));
+    for (const [id, o] of [...props]) if (!want.has(id)) { R.removePickable(id); o.root.removeFromParent(); props.delete(id); }
+    for (const q of want.values()) {
+      let o = props.get(q.id);
+      if (!o) {
+        const { root } = chassisModel({ THREE }), marks = new Map();
+        for (const sl of CHASSIS.slots) { const m = slotMarker(THREE, sl); root.add(m); marks.set(sl.name, m); }
+        R.scene.add(root); R.addPickable(root, q.id);
+        o = { root, marks }; props.set(q.id, o);
+      }
+      o.root.position.set(q.x, surfaceUnder(q)?.top ?? 0, q.z); o.root.rotation.set(0, (q.rot * Math.PI) / 180, 0);
+    }
+  }
+  // While a module is dragged: the free slots that take it, the one it would snap to brighter. [] hides them all.
+  function slotHints(list = []) {
+    for (const [id, o] of props) for (const [name, m] of o.marks) {
+      const h = list.find((x) => x.prop === id && x.slot === name);
+      m.visible = !!h; if (h) { m.material.color.setHex(h.near ? 0xAAF86D : 0x29EEE5); m.material.opacity = h.near ? 1 : 0.6; m.scale.setScalar(h.near ? 1.3 : 1); }
+    }
+  }
+
   function sync(layout) {
     hub.root.position.set(layout.hub.x, 0, layout.hub.z);
+    syncProps(layout);
     const want = new Map(layout.devices.map((d) => [d.id, d]));
     for (const [id, o] of [...objs]) if (want.get(id)?.type !== o.type) drop(id);
     order = [];
     for (const d of layout.devices) {
       const t = typeOf(d.type), ui = DEVICE_UI[d.type]; if (!t || !ui) continue;
       const o = objs.get(d.id) || add(d, ui);
-      place(o, d, t.mount, ui); order.push(d.id);
+      place(o, d, t.mount, ui, layout); order.push(d.id);
     }
     litKey = null; dealSlots();
     if (R.contact) R.contact.dirty = true; // devices moved, came or went: their contact shadows follow
@@ -223,9 +286,9 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       dealSlots();
     },
     reset() { for (const o of [hub, ...objs.values()]) if (o.hi) { o.cut = true; for (const s of o.shells) s.visible = false; } },
-    objectFor: (id) => (id === 'hub' ? hub.root : objs.get(id)?.holder ?? null),
+    objectFor: (id) => (id === 'hub' ? hub.root : objs.get(id)?.holder ?? props.get(id)?.root ?? null),
     hubObject: hub.root,
-    desk,
-    pickIds: () => ['hub', ...objs.keys()],
+    desk, slotHints,
+    pickIds: () => ['hub', ...props.keys(), ...objs.keys()],
   };
 }

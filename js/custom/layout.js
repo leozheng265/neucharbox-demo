@@ -1,8 +1,11 @@
 // The room layout model: where each device stands. Pure data, no DOM and no THREE. Every function returns a new layout.
-//   layout = { v: 1, hub: {x, z}, devices: [{ id, type, x, z, rot }] }
+//   layout = { v: 1, hub: {x, z}, devices: [{ id, type, x, z, rot, mount? }], props?: [{ id, type, x, z, rot }] }
+//   props: things that are not devices (assembly.js: the robot car chassis). A device with mount: { to, slot } sits in
+//   that prop's slot; its x, z and rot follow the prop (kept here, so the rest of the page reads them as before).
 //   The floor is centred at the origin (x -4..4, z -3..3). Wall devices sit on a back wall: z = -3 (rot 0) or x = -4 (rot 90),
 //   never across the window (WINDOW, in the back wall).
 import { typeOf, validId, idFor, MAX_DEVICES } from './catalog.js';
+import { CHASSIS, PROP_TYPES, MAX_PROPS, slotOf, canMount, slotPose, inFootprint } from './assembly.js';
 
 export const ROOM = { w: 8, d: 6, h: 2.8 };
 export const HUB_HOME = { x: 0, z: -2.4 };
@@ -15,9 +18,9 @@ const WIN_MARGIN = 0.04; // the window's casing stands 2.5 cm past its opening
 // The room's workbench: a fixed lab desk in the middle of the room, its work mat's top at `top`. A floor device whose
 // centre is over it stands on it (room3d.js lifts it; an edge-kit module there leaves its own little bench out). New
 // edge-kit modules go to a free spot on it; other new floor devices keep off it.
-export const DESK = { x: 0, z: -1.0, w: 2.4, d: 1.3, top: 0.9 };
+export const DESK = { x: 0, z: -1.0, w: 2.4, d: 1.6, top: 0.9 };
 export const KIT_ON_DESK = 0.42; // an edge-kit module's footprint on the desk (its breadboard and parts), m
-const DESK_COLS = [-0.88, -0.44, 0, 0.44, 0.88], DESK_ROWS = [-0.42, 0, 0.42]; // the desk's spots, from its centre
+export const DESK_COLS = [-0.88, -0.44, 0, 0.44, 0.88], DESK_ROWS = [-0.55, -0.12, 0.31]; // the desk's spots, from its centre
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -29,7 +32,7 @@ export const emptyLayout = () => ({ v: 1, hub: { ...HUB_HOME }, devices: [] });
 export const onDesk = (p) => !!p && num(p.x) && num(p.z) && Math.abs(p.x - DESK.x) <= DESK.w / 2 + 1e-9 && Math.abs(p.z - DESK.z) <= DESK.d / 2 + 1e-9;
 // What a device stands on: the desk (a floor device over it) or null (the floor, a wall, the ceiling). The one place
 // that says so, for room3d.js, placement and measuring; a module attached to another object later answers here too.
-export const surfaceUnder = (d) => (d && mountOf(d.type) === 'floor' && onDesk(d) ? DESK : null);
+export const surfaceUnder = (d) => (d && !d.mount && mountOf(d.type) === 'floor' && onDesk(d) ? DESK : null); // a mounted module stands on its prop
 // A position kept on the desk's top, `margin` in from its edges (a device dragged in desk view stays on the desk).
 export const clampToDesk = (p, margin = 0.15) => ({ x: clamp(p.x, DESK.x - DESK.w / 2 + margin, DESK.x + DESK.w / 2 - margin), z: clamp(p.z, DESK.z - DESK.d / 2 + margin, DESK.z + DESK.d / 2 - margin) });
 // How far p is from the desk's edge (negative inside it).
@@ -40,10 +43,10 @@ function deskGap(p) {
 const isKit = (type) => typeOf(type)?.category === 'Edge kit';
 // The first free spot of the desk's grid for an edge-kit module, or null when the desk is full.
 export function deskSpot(layout) {
-  const on = layout.devices.filter((d) => surfaceUnder(d));
+  const on = layout.devices.filter((d) => surfaceUnder(d)), props = layout.props ?? [];
   for (const dz of DESK_ROWS) for (const dx of DESK_COLS) {
     const p = { x: r4(DESK.x + dx), z: r4(DESK.z + dz) };
-    if (on.every((d) => Math.hypot(d.x - p.x, d.z - p.z) >= KIT_ON_DESK - 1e-9)) return p;
+    if (on.every((d) => Math.hypot(d.x - p.x, d.z - p.z) >= KIT_ON_DESK - 1e-9) && props.every((q) => !inFootprint(q, p, 0.2))) return p;
   }
   return null;
 }
@@ -69,7 +72,8 @@ const wallRot = (p) => (p.x === -HX ? 90 : 0);
 // A floor and a ceiling device may share a spot; a wall device never falls back to a spot off its wall.
 export function freeSpot(layout, mount, size = 0.5, sizeOf = () => size) {
   const taken = [{ x: layout.hub.x, z: layout.hub.z, s: HUB_SIZE, m: 'hub' },
-    ...layout.devices.map((d) => ({ x: d.x, z: d.z, s: sizeOf(d.type) ?? size, m: mountOf(d.type) }))]
+    ...layout.devices.map((d) => ({ x: d.x, z: d.z, s: sizeOf(d.type) ?? size, m: mountOf(d.type) })),
+    ...(layout.props ?? []).map((q) => ({ x: q.x, z: q.z, s: CHASSIS.size, m: 'floor' }))]
     .filter((t) => !((mount === 'ceiling' && t.m === 'floor') || (mount === 'floor' && t.m === 'ceiling')));
   const clearance = (p) => taken.reduce((c, t) => Math.min(c, Math.hypot(p.x - t.x, p.z - t.z) - (size + t.s) / 2), mount === 'floor' ? deskGap(p) - size / 2 : Infinity); // a floor device keeps off the desk
   const cands = [];
@@ -97,23 +101,96 @@ export function addDevice(layout, type, size = 0.5, sizeOf) {
   let n = 1; while (used.has(idFor(type, n))) n++;
   const id = idFor(type, n), p = (t.mount === 'floor' && isKit(type) && deskSpot(layout)) || freeSpot(layout, t.mount, size, sizeOf);
   const dev = { id, type, x: p.x, z: p.z, rot: t.mount === 'wall' ? wallRot(p) : 0 };
-  return { layout: { ...layout, hub: { ...layout.hub }, devices: [...layout.devices.map((d) => ({ ...d })), dev] }, id };
+  return { layout: { ...copy(layout, layout.devices), devices: [...layout.devices.map((d) => ({ ...d })), dev] }, id };
 }
 
-const copy = (layout, devices) => ({ ...layout, hub: { ...layout.hub }, devices: devices.map((d) => ({ ...d })) });
+const copyProps = (layout, props = layout.props) => (props ? { props: props.map((q) => ({ ...q })) } : {});
+const copy = (layout, devices) => ({ ...layout, hub: { ...layout.hub }, devices: devices.map((d) => ({ ...d })), ...copyProps(layout) });
 export const removeDevice = (layout, id) => copy(layout, layout.devices.filter((d) => d.id !== id));
-export const clearDevices = (layout) => copy(layout, []);
+export const clearDevices = (layout) => ({ ...copy(layout, []), ...(layout.props ? { props: [] } : {}) }); // the car goes too
 
+// A mounted device moved by hand leaves its slot (placement drags it off the car).
 export function moveDevice(layout, id, pos, size = 0.5) {
   return copy(layout, layout.devices.map((d) => {
     if (d.id !== id) return d;
-    const m = mountOf(d.type), p = clampPos(m, pos, size);
-    return { ...d, x: p.x, z: p.z, rot: m === 'wall' ? wallRot(p) : d.rot };
+    const m = mountOf(d.type), p = clampPos(m, pos, size), { mount, ...rest } = d;
+    return { ...rest, x: p.x, z: p.z, rot: m === 'wall' ? wallRot(p) : d.rot };
   }));
 }
+
+// ---- props and assembly (assembly.js) ----
+export const propOf = (layout, id) => (layout.props ?? []).find((q) => q.id === id) ?? null;
+export const isProp = (layout, id) => !!propOf(layout, id);
+const mountedTo = (layout, propId) => layout.devices.filter((d) => d.mount?.to === propId);
+export const slotTaken = (layout, propId, slot, except = null) => layout.devices.some((d) => d.id !== except && d.mount?.to === propId && d.mount.slot === slot);
+// Every mounted device where its prop's slot puts it.
+function poseMounted(layout) {
+  return copy(layout, layout.devices.map((d) => {
+    const q = d.mount && propOf(layout, d.mount.to), s = q && slotPose(q, d.mount.slot);
+    return s ? { ...d, x: s.x, z: s.z, rot: s.rot } : d;
+  }));
+}
+// A new chassis: on the desk's front band when it is clear there (facing -x, as the preset has it), else on the floor.
+export function addProp(layout, type = 'chassis') {
+  if (!PROP_TYPES[type]) return { layout, error: 'unknown' };
+  const props = layout.props ?? [];
+  if (props.length >= MAX_PROPS) return { layout, error: 'full' };
+  const used = new Set(props.map((q) => q.id)); let n = 1; while (used.has(n <= 1 ? type : `${type}_${n}`)) n++;
+  const id = n <= 1 ? type : `${type}_${n}`;
+  const clear = (q) => layout.devices.every((d) => d.mount || !inFootprint(q, d, 0.2)) && props.every((o) => Math.hypot(o.x - q.x, o.z - q.z) >= CHASSIS.size);
+  const onDeskSpots = [[0.62, 0.42], [-0.62, 0.42], [0, 0.42]].map(([dx, dz]) => ({ x: r4(DESK.x + dx), z: r4(DESK.z + dz), rot: 270 }));
+  const spot = onDeskSpots.find(clear) ?? { ...freeSpot(layout, 'floor', CHASSIS.size), rot: 0 };
+  return { layout: { ...copy(layout, layout.devices), props: [...props.map((q) => ({ ...q })), { id, type, x: spot.x, z: spot.z, rot: spot.rot }] }, id };
+}
+export function moveProp(layout, id, pos) {
+  const p = clampPos('floor', pos, CHASSIS.size);
+  return poseMounted({ ...copy(layout, layout.devices), props: (layout.props ?? []).map((q) => (q.id === id ? { ...q, x: p.x, z: p.z } : { ...q })) });
+}
+export function rotateProp(layout, id) {
+  return poseMounted({ ...copy(layout, layout.devices), props: (layout.props ?? []).map((q) => (q.id === id ? { ...q, rot: (q.rot + 90) % 360 } : { ...q })) });
+}
+// Taking the chassis away puts its modules back on the desk (or the floor).
+export function removeProp(layout, id) {
+  let L = { ...copy(layout, layout.devices), props: (layout.props ?? []).filter((q) => q.id !== id).map((q) => ({ ...q })) };
+  for (const d of mountedTo(layout, id)) {
+    L = detach(L, d.id);
+    const p = deskSpot({ ...L, devices: L.devices.filter((x) => x.id !== d.id) }) ?? freeSpot({ ...L, devices: L.devices.filter((x) => x.id !== d.id) }, 'floor');
+    L = moveDevice(L, d.id, p);
+  }
+  return L;
+}
+// A device into a free slot that takes its type; anything else leaves the layout as it is.
+export function attach(layout, id, propId, slot) {
+  const d = layout.devices.find((x) => x.id === id), q = propOf(layout, propId);
+  if (!d || !q || !slotOf(slot) || !canMount(d.type, slot) || slotTaken(layout, propId, slot, id)) return layout;
+  return poseMounted(copy(layout, layout.devices.map((x) => (x.id === id ? { ...x, mount: { to: propId, slot } } : x))));
+}
+export const detach = (layout, id) => copy(layout, layout.devices.map((d) => { if (d.id !== id || !d.mount) return d; const { mount, ...rest } = d; return rest; }));
+// The free slot nearest the device that takes its type, within `within` m of it (on any chassis), or null.
+export function nearestSlot(layout, id, within = 0.3) {
+  const d = layout.devices.find((x) => x.id === id); if (!d) return null;
+  let best = null;
+  for (const q of layout.props ?? []) for (const s of CHASSIS.slots) {
+    if (!canMount(d.type, s.name) || slotTaken(layout, q.id, s.name, id)) continue;
+    const p = slotPose(q, s), dist = Math.hypot(d.x - p.x, d.z - p.z);
+    if (dist <= within && (!best || dist < best.dist)) best = { prop: q.id, slot: s.name, dist };
+  }
+  return best;
+}
+export const overProp = (layout, p) => (layout.props ?? []).find((q) => inFootprint(q, p, 0.05))?.id ?? null;
+// A device dropped after a drag: into the nearest slot that takes it ('mounted'), or, dropped over a chassis that has
+// no free slot for it, off again onto the desk ('refused'); else where it was dropped (null).
+export function dropDevice(layout, id) {
+  const d = layout.devices.find((x) => x.id === id); if (!d || d.mount) return { layout, result: null };
+  const ns = nearestSlot(layout, id);
+  if (ns) return { layout: attach(layout, id, ns.prop, ns.slot), result: 'mounted' };
+  if (!overProp(layout, d)) return { layout, result: null };
+  const rest = { ...layout, devices: layout.devices.filter((x) => x.id !== id) };
+  return { layout: moveDevice(layout, id, deskSpot(rest) ?? freeSpot(rest, mountOf(d.type))), result: 'refused' };
+}
 export function moveHub(layout, pos) { const p = clampPos('floor', pos, HUB_SIZE); return { ...copy(layout, layout.devices), hub: { x: p.x, z: p.z } }; }
-export function rotateDevice(layout, id) {
-  return copy(layout, layout.devices.map((d) => (d.id === id && mountOf(d.type) !== 'wall' ? { ...d, rot: (d.rot + 90) % 360 } : d)));
+export function rotateDevice(layout, id) { // a mounted module keeps its slot's turn
+  return copy(layout, layout.devices.map((d) => (d.id === id && !d.mount && mountOf(d.type) !== 'wall' ? { ...d, rot: (d.rot + 90) % 360 } : d)));
 }
 
 export const devicesForSession = (layout) => layout.devices.map((d) => ({ type: d.type, id: d.id }));
@@ -129,6 +206,15 @@ export function loadLayout(storage) {
   const hubIn = data.hub && num(data.hub.x) && num(data.hub.z) ? data.hub : HUB_HOME;
   const hub = clampPos('floor', hubIn, HUB_SIZE);
   let L = { v: 1, hub: { x: hub.x, z: hub.z }, devices: [] };
+  if (Array.isArray(data.props)) {
+    const props = [];
+    for (const q of data.props) {
+      if (props.length >= MAX_PROPS || !q || !PROP_TYPES[q.type] || typeof q.id !== 'string' || !/^chassis(_[2-9])?$/.test(q.id) || props.some((o) => o.id === q.id) || !num(q.x) || !num(q.z)) continue;
+      const p = clampPos('floor', q, CHASSIS.size);
+      props.push({ id: q.id, type: q.type, x: p.x, z: p.z, rot: num(q.rot) ? ((Math.round(q.rot / 90) * 90) % 360 + 360) % 360 : 0 });
+    }
+    if (props.length) L.props = props;
+  }
   if (!Array.isArray(data.devices)) return L;
   const seen = new Set();
   for (const d of data.devices) {
@@ -139,6 +225,7 @@ export function loadLayout(storage) {
     const pos = num(d.x) && num(d.z) ? clampPos(m, d, 0.5) : freeSpot(L, m, 0.5);
     const rot = m === 'wall' ? wallRot(pos) : (num(d.rot) ? ((Math.round(d.rot / 90) * 90) % 360 + 360) % 360 : 0);
     L = { ...L, devices: [...L.devices, { id: d.id, type: d.type, x: pos.x, z: pos.z, rot }] };
+    if (d.mount && typeof d.mount === 'object') L = attach(L, d.id, d.mount.to, d.mount.slot); // kept only when still valid
   }
   return L;
 }

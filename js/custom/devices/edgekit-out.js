@@ -69,7 +69,8 @@ function shop(THREE, mt) {
       const out = [...bins].map(([mat, ms]) => (ms.length > 1 ? mergeMeshes(THREE, ms, mat, { consume: true }) : ms[0]));
       if (wires.length) {
         const ms = wires.map(([pts, hex, r]) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), Math.max(10, pts.length * 4), r, 5), new THREE.MeshStandardMaterial({ color: hex })));
-        out.push(mergeMeshes(THREE, ms, new THREE.MeshStandardMaterial({ color: 0xFFFFFF, vertexColors: true, roughness: 0.45 }), { tint: true, consume: true }));
+        const w = mergeMeshes(THREE, ms, new THREE.MeshStandardMaterial({ color: 0xFFFFFF, vertexColors: true, roughness: 0.45 }), { tint: true, consume: true });
+        w.name = 'jumper_wires'; out.push(w); // on its own: a module on the robot car leaves its wires out (room3d.js)
       }
       return out;
     },
