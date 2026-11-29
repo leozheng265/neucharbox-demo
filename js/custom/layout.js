@@ -16,8 +16,9 @@ const HX = ROOM.w / 2, HZ = ROOM.d / 2, HUB_SIZE = 0.5, GRID = 0.5;
 const WIN_MARGIN = 0.04; // the window's casing stands 2.5 cm past its opening
 
 // The room's workbench: a fixed lab desk in the middle of the room, its work mat's top at `top`. A floor device whose
-// centre is over it stands on it (room3d.js lifts it; an edge-kit module there leaves its own little bench out). New
-// edge-kit modules go to a free spot on it; other new floor devices keep off it.
+// centre is over it stands on it (room3d.js lifts it). An edge-kit module is always on it or mounted on a robot car,
+// never on the floor (it has no stand of its own in the room): added, dragged, dropped, taken off a car or loaded from
+// an older saved room, it lands on the desk (deskPlace, clampToDesk). Other new floor devices keep off it.
 export const DESK = { x: 0, z: -1.0, w: 2.4, d: 1.6, top: 0.9 };
 export const KIT_ON_DESK = 0.42; // an edge-kit module's footprint on the desk (its breadboard and parts), m
 export const DESK_COLS = [-0.88, -0.44, 0, 0.44, 0.88], DESK_ROWS = [-0.55, -0.12, 0.31]; // the desk's spots, from its centre
@@ -40,7 +41,7 @@ function deskGap(p) {
   const dx = Math.abs(p.x - DESK.x) - DESK.w / 2, dz = Math.abs(p.z - DESK.z) - DESK.d / 2;
   return dx > 0 || dz > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz);
 }
-const isKit = (type) => typeOf(type)?.category === 'Edge kit';
+export const isKit = (type) => typeOf(type)?.category === 'Edge kit';
 // The first free spot of the desk's grid for an edge-kit module, or null when the desk is full.
 export function deskSpot(layout) {
   const on = layout.devices.filter((d) => surfaceUnder(d)), props = layout.props ?? [];
@@ -49,6 +50,30 @@ export function deskSpot(layout) {
     if (on.every((d) => Math.hypot(d.x - p.x, d.z - p.z) >= KIT_ON_DESK - 1e-9) && props.every((q) => !inFootprint(q, p, 0.2))) return p;
   }
   return null;
+}
+// A place on the desk for an edge-kit module, always: the first free spot of the grid; else (modules off the grid, or
+// the grid full) the first point of the desk, back to front, clear of the cars and a module's width from the others;
+// else the point farthest from them. They may then stand close, never on the floor.
+export function deskPlace(layout) {
+  const s = deskSpot(layout); if (s) return s;
+  const on = layout.devices.filter((d) => surfaceUnder(d)), props = layout.props ?? [];
+  const lo = clampToDesk({ x: -Infinity, z: -Infinity }), hi = clampToDesk({ x: Infinity, z: Infinity });
+  let best = null, bestC = -Infinity;
+  for (let z = lo.z; z <= hi.z + 1e-9; z += 0.05) for (let x = lo.x; x <= hi.x + 1e-9; x += 0.05) {
+    const p = { x: r4(x), z: r4(z) };
+    if (props.some((q) => inFootprint(q, p, 0.2))) continue;
+    const c = on.reduce((m, d) => Math.min(m, Math.hypot(d.x - p.x, d.z - p.z)), Infinity);
+    if (c >= KIT_ON_DESK - 1e-9) return p;
+    if (c > bestC) { best = p; bestC = c; }
+  }
+  return best ?? clampToDesk({ x: DESK.x, z: DESK.z });
+}
+// Where a dragged edge-kit module may stand: on the desk, or (off it) only next to a free car slot that takes it, so
+// letting go there mounts it (dropDevice); anywhere else it stops at the desk's edge.
+function kitPos(layout, id, p) {
+  if (onDesk(p)) return p;
+  const probe = { ...layout, devices: layout.devices.map((d) => (d.id === id ? { id: d.id, type: d.type, x: p.x, z: p.z, rot: d.rot } : d)) };
+  return nearestSlot(probe, id) ? p : clampToDesk(p);
 }
 
 // Inside the room with a size/2 margin. A wall mount snaps to the nearer back wall (z = -3 or x = -4) and slides along it;
@@ -99,7 +124,7 @@ export function addDevice(layout, type, size = 0.5, sizeOf) {
   if (layout.devices.length >= MAX_DEVICES) return { layout, error: 'full' };
   const used = new Set(layout.devices.map((d) => d.id));
   let n = 1; while (used.has(idFor(type, n))) n++;
-  const id = idFor(type, n), p = (t.mount === 'floor' && isKit(type) && deskSpot(layout)) || freeSpot(layout, t.mount, size, sizeOf);
+  const id = idFor(type, n), p = t.mount === 'floor' && isKit(type) ? deskPlace(layout) : freeSpot(layout, t.mount, size, sizeOf);
   const dev = { id, type, x: p.x, z: p.z, rot: t.mount === 'wall' ? wallRot(p) : 0 };
   return { layout: { ...copy(layout, layout.devices), devices: [...layout.devices.map((d) => ({ ...d })), dev] }, id };
 }
@@ -109,11 +134,12 @@ const copy = (layout, devices) => ({ ...layout, hub: { ...layout.hub }, devices:
 export const removeDevice = (layout, id) => copy(layout, layout.devices.filter((d) => d.id !== id));
 export const clearDevices = (layout) => ({ ...copy(layout, []), ...(layout.props ? { props: [] } : {}) }); // the car goes too
 
-// A mounted device moved by hand leaves its slot (placement drags it off the car).
+// A mounted device moved by hand leaves its slot (placement drags it off the car). An edge-kit module stays on the desk
+// (kitPos), wherever the drag points.
 export function moveDevice(layout, id, pos, size = 0.5) {
   return copy(layout, layout.devices.map((d) => {
     if (d.id !== id) return d;
-    const m = mountOf(d.type), p = clampPos(m, pos, size), { mount, ...rest } = d;
+    const m = mountOf(d.type), c = clampPos(m, pos, size), p = m === 'floor' && isKit(d.type) ? kitPos(layout, id, c) : c, { mount, ...rest } = d;
     return { ...rest, x: p.x, z: p.z, rot: m === 'wall' ? wallRot(p) : d.rot };
   }));
 }
@@ -154,7 +180,8 @@ export function removeProp(layout, id) {
   let L = { ...copy(layout, layout.devices), props: (layout.props ?? []).filter((q) => q.id !== id).map((q) => ({ ...q })) };
   for (const d of mountedTo(layout, id)) {
     L = detach(L, d.id);
-    const p = deskSpot({ ...L, devices: L.devices.filter((x) => x.id !== d.id) }) ?? freeSpot({ ...L, devices: L.devices.filter((x) => x.id !== d.id) }, 'floor');
+    const rest = { ...L, devices: L.devices.filter((x) => x.id !== d.id) };
+    const p = isKit(d.type) ? deskPlace(rest) : freeSpot(rest, 'floor');
     L = moveDevice(L, d.id, p);
   }
   return L;
@@ -179,15 +206,17 @@ export function nearestSlot(layout, id, within = 0.3) {
 }
 export const overProp = (layout, p) => (layout.props ?? []).find((q) => inFootprint(q, p, 0.05))?.id ?? null;
 // A device dropped after a drag: into the nearest slot that takes it ('mounted'), or, dropped over a chassis that has
-// no free slot for it, off again onto the desk ('refused'); else where it was dropped (null).
+// no free slot for it, off again onto the desk ('refused'); else where it was dropped (null; an edge-kit module let go
+// off the desk, beside a car slot it did not reach, goes to the desk's edge).
 export function dropDevice(layout, id) {
   const d = layout.devices.find((x) => x.id === id); if (!d || d.mount) return { layout, result: null };
   const ns = nearestSlot(layout, id);
   if (ns) return { layout: attach(layout, id, ns.prop, ns.slot), result: 'mounted' };
-  if (!overProp(layout, d)) return { layout, result: null };
   const rest = { ...layout, devices: layout.devices.filter((x) => x.id !== id) };
-  return { layout: moveDevice(layout, id, deskSpot(rest) ?? freeSpot(rest, mountOf(d.type))), result: 'refused' };
+  if (!overProp(layout, d)) return { layout: isKit(d.type) && !onDesk(d) ? onDeskAgain(layout, id, clampToDesk(d)) : layout, result: null };
+  return { layout: isKit(d.type) ? onDeskAgain(layout, id, deskPlace(rest)) : moveDevice(layout, id, freeSpot(rest, mountOf(d.type))), result: 'refused' };
 }
+const onDeskAgain = (layout, id, p) => copy(layout, layout.devices.map((d) => (d.id === id ? { ...d, x: p.x, z: p.z } : d)));
 export function moveHub(layout, pos) { const p = clampPos('floor', pos, HUB_SIZE); return { ...copy(layout, layout.devices), hub: { x: p.x, z: p.z } }; }
 export function rotateDevice(layout, id) { // a mounted module keeps its slot's turn
   return copy(layout, layout.devices.map((d) => (d.id === id && !d.mount && mountOf(d.type) !== 'wall' ? { ...d, rot: (d.rot + 90) % 360 } : d)));
@@ -226,6 +255,17 @@ export function loadLayout(storage) {
     const rot = m === 'wall' ? wallRot(pos) : (num(d.rot) ? ((Math.round(d.rot / 90) * 90) % 360 + 360) % 360 : 0);
     L = { ...L, devices: [...L.devices, { id: d.id, type: d.type, x: pos.x, z: pos.z, rot }] };
     if (d.mount && typeof d.mount === 'object') L = attach(L, d.id, d.mount.to, d.mount.slot); // kept only when still valid
+  }
+  // An edge-kit module saved off the desk and off a car (a room from before the desk, or a mount that no longer holds)
+  // goes onto the desk: it has no stand of its own any more. Then the desk's loose modules are laid out afresh, in the
+  // room's order, so they all fit (the ones on a car stay there).
+  const loose = L.devices.filter((d) => isKit(d.type) && !d.mount);
+  if (loose.some((d) => !onDesk(d))) {
+    const ids = new Set(loose.map((d) => d.id));
+    let packed = { ...L, devices: L.devices.filter((d) => !ids.has(d.id)) };
+    for (const d of loose) { const p = deskPlace(packed); packed = { ...packed, devices: [...packed.devices, { ...d, x: p.x, z: p.z }] }; }
+    const at = new Map(packed.devices.map((d) => [d.id, d]));
+    L = copy(L, L.devices.map((d) => (ids.has(d.id) ? { ...d, x: at.get(d.id).x, z: at.get(d.id).z } : d)));
   }
   return L;
 }

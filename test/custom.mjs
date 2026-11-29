@@ -301,6 +301,7 @@ export async function customChecks({ report, guardHits }) {
   };
 
   // The edge kit (边缘设备套件): its preset room, the room environment panel and what the page measures in the scene.
+  const asm = await import('../js/custom/assembly.js').catch((e) => ({ err: e })); // assembly.js: the robot car chassis and its slots
   const kitMods = await Promise.all(['../js/custom/presets.js', '../js/custom/envpanel.js', '../js/custom/measure.js', '../js/custom/scene.js'].map((p) => import(p).catch((e) => ({ err: e }))));
   await check('edge kit · the preset room holds all 15 modules, valid and clear of each other', need(ui)(async ({ eq, ok }) => {
     const [pre] = kitMods; if (pre.err) throw pre.err;
@@ -381,12 +382,52 @@ export async function customChecks({ report, guardHits }) {
     const h = room.objectFor('kit_pump');
     ok(Math.abs(h.position.y - (DESK.top - BENCH_TOP)) < 1e-9 && h.getObjectByName('bench_top').visible === false, 'a module on the desk: its bench hidden, its parts on the mat');
     const moved = lay.moveDevice(L, 'kit_pump', { x: 3, z: 2 }); room.sync(moved);
-    ok(h.position.y === 0 && h.getObjectByName('bench_top').visible === true, 'moved off the desk: back on its own bench on the floor');
+    ok(onDesk(moved.devices[0]) && Math.abs(h.position.y - (DESK.top - BENCH_TOP)) < 1e-9 && h.getObjectByName('bench_top').visible === false, 'dragged off the desk: it stops at the desk edge, still without its bench');
+  }));
+  // Leo, 2026-11-29: most kit modules stood on their old little benches around the desk. A room saved before the desk
+  // existed (the first preset spread them over the room) loaded as it was, and a drag, a full desk or a car taken away
+  // could still put one on the floor. Now a kit module is on the desk or a car, however it got there.
+  await check('desk · an edge-kit module never stands on its own bench: old saved rooms, full desk, drags, drops, thumbnails', need(ui, r3, asm)(async ({ eq, ok }) => {
+    const { onDesk } = lay;
+    const OLD = [['kit_tm1637', -3.2, -1.4], ['kit_ultrasonic', -1.9, -1.4], ['kit_camera', -0.6, -1.4], ['kit_oled', 0.7, -1.4], ['kit_led', 2.0, -1.4], ['kit_buzzer', 3.3, -1.4],
+      ['kit_pump', -3.2, 0.1], ['kit_stepper', -1.9, 0.1], ['kit_speaker', -0.6, 0.1], ['kit_dht11', 0.7, 0.1], ['kit_light', 2.0, 0.1], ['kit_mic', 3.3, 0.1],
+      ['kit_tds', -1.9, 1.6], ['kit_hall', -0.6, 1.6], ['kit_mpu6050', 0.7, 1.6]]; // the first edge-kit preset (76dbaff), before the desk
+    const store = { v: JSON.stringify({ v: 1, hub: { x: 0, z: -2.4 }, devices: OLD.map(([t, x, z]) => ({ id: t, type: t, x, z, rot: 0 })), extra: 1 }), getItem() { return this.v; }, setItem(k, v) { this.v = v; } };
+    let L = lay.loadLayout(store);
+    eq(L.devices.length, 15, 'the old room keeps its fifteen modules');
+    for (const d of L.devices) ok(onDesk(d), `${d.id} from an old saved room: on the desk`);
+    for (const a of L.devices) for (const b of L.devices) if (a !== b) ok(Math.hypot(a.x - b.x, a.z - b.z) >= lay.KIT_ON_DESK - 1e-9, `${a.id} and ${b.id} do not overlap`);
+    eq(lay.loadLayout({ getItem: () => JSON.stringify(L) }).devices.map((d) => [d.x, d.z]), L.devices.map((d) => [d.x, d.z]), 'a room already on the desk loads as it was');
+    // the preset's room saved by the build before this fix with one module dragged onto the floor: it comes back to the desk, the car keeps its modules
+    const pre = (await import('../js/custom/presets.js')).edgeKitLayout(), one = { ...pre, devices: pre.devices.map((d) => (d.id === 'kit_pump' ? { ...d, x: 3, z: 2 } : d)) };
+    const back = lay.loadLayout({ getItem: () => JSON.stringify(one) });
+    ok(back.devices.every((d) => d.mount || onDesk(d)) && back.devices.filter((d) => d.mount).length === 3, 'a module dragged onto the floor before: back on the desk; the car keeps its three');
+    for (const a of back.devices) ok(a.mount || !asm.inFootprint(back.props[0], a, 0.15), `${a.id} clear of the car`);
+    // the car taken out of the preset's room, then the desk filled to the room's cap: every module still on the desk
+    let F = lay.removeProp((await import('../js/custom/presets.js')).edgeKitLayout(), 'chassis');
+    for (const t of ['kit_led', 'kit_buzzer', 'kit_oled', 'kit_hall', 'kit_light']) F = lay.addDevice(F, t).layout;
+    eq(F.devices.length, 20, 'twenty modules');
+    for (const d of F.devices) ok(onDesk(d) && !d.mount, `${d.id} on the desk (full desk, car gone)`);
+    // drags: anywhere off the desk stops at its edge; beside a car slot on the floor it may leave the desk, and mounts there
+    let C = lay.addDevice(lay.emptyLayout(), 'kit_dht11').layout; C = lay.addDevice(C, 'kit_pump').layout;
+    C = lay.addProp(C).layout; C = lay.moveProp(C, 'chassis', { x: 2.5, z: 1.5 });
+    const car = lay.propOf(C, 'chassis'); ok(!onDesk(car), 'the car moved onto the floor');
+    for (const p of [{ x: 3, z: 2.5 }, { x: -3.5, z: -2.7 }, { x: 0, z: 2 }]) ok(onDesk(lay.moveDevice(C, 'kit_pump', p).devices.find((d) => d.id === 'kit_pump')), `the pump dragged to ${p.x}, ${p.z}: on the desk`);
+    const sp = asm.slotPose(car, 'deck_left'), near = lay.moveDevice(C, 'kit_dht11', { x: sp.x + 0.05, z: sp.z });
+    ok(!onDesk(near.devices.find((d) => d.id === 'kit_dht11')), 'the DHT11 next to a free slot of the car on the floor follows the pointer');
+    const dr = lay.dropDevice(near, 'kit_dht11'); eq(dr.layout.devices.find((d) => d.id === 'kit_dht11').mount, { to: 'chassis', slot: 'deck_left' }, '... and let go there, it mounts');
+    const pumpOff = { ...C, devices: C.devices.map((d) => (d.id === 'kit_pump' ? { ...d, x: sp.x, z: sp.z } : d)) };
+    const rf = lay.dropDevice(pumpOff, 'kit_pump'); ok(rf.result === 'refused' && onDesk(rf.layout.devices.find((d) => d.id === 'kit_pump')), 'the pump over the car on the floor: refused, back on the desk');
+    // the room never draws a kit module's bench, wherever its layout puts it
+    const { room } = await room3dOn(); room.sync(near);
+    for (const id of ['kit_dht11', 'kit_pump']) eq([room.objectFor(id).getObjectByName('bench_top').visible, room.objectFor(id).getObjectByName('bench_frame').visible], [false, false], `${id}: no bench in the room`);
+    ok(room.objectFor('kit_dht11').position.y < 0.05, 'mid-drag off the desk the module sits on the floor, not in the air');
+    const th = (await import('node:fs')).readFileSync(new URL('../js/custom/thumbs.js', import.meta.url), 'utf8');
+    ok(/STAND = \['bench_top', 'bench_frame'\]/.test(th) && th.includes('for (const n of STAND) { const m = model.root.getObjectByName(n); if (m) m.visible = false; }'), 'thumbs.js: catalog pictures leave the stand out');
     const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
     ok(mount.includes('controller.preset(edgeKitLayout()); deskView();') && mount.includes('deskMode && from && (from.mount || surfaceUnder(from)) ? clampToDesk(') && mount.includes("id=\"deskView\""), 'mount.js: the preset opens in desk view, a desk-view drag stays on the desk, a desk button');
   }));
   // Assembly (assembly.js): the robot car chassis and its slots.
-  const asm = await import('../js/custom/assembly.js').catch((e) => ({ err: e }));
   await check('assembly · slot rules: what mounts where, and what never mounts on the car', need(asm)(({ eq, ok }) => {
     const { canMount, mountable, CHASSIS } = asm;
     for (const t of ['kit_pump', 'kit_tds', 'kit_stepper']) ok(!mountable(t), `${t} never mounts on the car`);

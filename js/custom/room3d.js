@@ -153,7 +153,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     objs.set(d.id, o);
     return o;
   }
-  // What a kit module shows where it stands: everything on the floor (its own little bench), no bench on the desk, and
+  // What a kit module shows where it stands: never its own little bench (layout.js keeps it on the desk or a car), and
   // on the robot car only the module itself (mechanical only: no breadboard, jumper wires or the camera's monitor).
   const DESK_HIDE = ['bench_top', 'bench_frame'];
   const CAR_HIDE = [...DESK_HIDE, 'breadboard', 'breadboard_channel', 'breadboard_rail_red', 'breadboard_rail_blue', 'breadboard_led', 'jumper_wires', 'monitor'];
@@ -196,10 +196,11 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       h.position.set(d.x, ui.mountY ?? 1.4, d.z); h.rotation.set(0, left ? Math.PI / 2 : 0, 0);
       if (left) P.onWall(o.root, 1, 0, -HX); else P.onWall(o.root, 0, 1, -HZ);
     } else {
-      // on the desk: an edge-kit module leaves its own bench out (its parts sit BENCH_TOP up) and stands on the mat; anything else stands on it
-      const on = surfaceUnder(d), kit = !!o.root.getObjectByName('bench_top');
-      showFor(o, on ? 'desk' : 'floor');
-      h.position.set(d.x, mount === 'ceiling' ? ROOM.h : on ? on.top - (kit ? BENCH_TOP : 0) + (ui.deskLift ?? 0) : 0, d.z); h.rotation.set(0, (d.rot * Math.PI) / 180, 0);
+      // an edge-kit module leaves its own bench out (its parts sit BENCH_TOP up) and stands on the desk's mat (off it only
+      // for a moment, beside a car slot mid-drag: then on the floor); anything else stands on the desk or the floor
+      const on = surfaceUnder(d), kit = !!o.root.getObjectByName('bench_top'), base = on ? on.top : 0;
+      showFor(o, on || kit ? 'desk' : 'floor');
+      h.position.set(d.x, mount === 'ceiling' ? ROOM.h : kit ? base - BENCH_TOP + (ui.deskLift ?? 0) : base + (on ? ui.deskLift ?? 0 : 0), d.z); h.rotation.set(0, (d.rot * Math.PI) / 180, 0);
     }
   }
   function drop(id) {

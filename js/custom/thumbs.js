@@ -12,6 +12,7 @@ import { CATALOG } from './catalog.js';
 import { DEVICE_UI } from './devices/index.js';
 
 export const THUMB_W = 192, THUMB_H = 144;
+const STAND = ['bench_top', 'bench_frame']; // edgebench.js's stand under an edge-kit module, never shown (room3d.js leaves it out too)
 const FOV = 30, DIR = [0.62, 0.42, 0.66]; // a three-quarter view from the front right, a little above
 const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 300 }) : setTimeout(fn, 0));
 
@@ -68,6 +69,7 @@ export function createThumbs({ THREE, parts, makeModel = (type, ctx) => DEVICE_U
       const P = parts.parts(scene, M);
       const model = makeModel(type, { THREE, P, M });
       if (!model?.root) return null;
+      for (const n of STAND) { const m = model.root.getObjectByName(n); if (m) m.visible = false; } // an edge-kit module: shown without its old stand, as the room has it
       const t = CATALOG.types.find((x) => x.type === type);
       try { model.update?.({ ...(t?.initial || {}), status: 'online' }, 0, { hour: 14, sky: 1 }); } catch { /* draw it as built */ }
       scene.updateMatrixWorld(true);
