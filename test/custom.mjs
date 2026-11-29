@@ -410,6 +410,68 @@ export async function customChecks({ report, guardHits }) {
     const f2 = pump.fill; run(1); ok(pump.fill > f2, 'effects off: the water still rises');
     room.effects.set(true); run(0.3); ok(rings('kit_buzzer') && beam().visible, 'effects on again: back');
   }));
+  await check('room · ⛶ full screen: the whole page through the Fullscreen API, else maximised in its frame with a new-tab link; Esc or the button leaves; liveUiFor puts it in every room', async ({ eq, ok }) => {
+    const fsm = await import('../js/custom/fullscreen.js'), lui = await import('../js/custom/liveui.js'), { CUSTOM_COPY: C } = await import('../js/custom/copy.js');
+    // a stand-in document: elements with attributes and classes, events, and (api) a Fullscreen API that works or refuses
+    const fakeDoc = ({ api = true, refuse = false } = {}) => {
+      const ls = new Map(), on = (k, f) => { if (!ls.has(k)) ls.set(k, []); ls.get(k).push(f); }, fire = (k, e = {}) => (ls.get(k) ?? []).forEach((f) => f(e));
+      const mk = (tag) => { const cls = new Set(), attrs = new Map(); return { tagName: tag, children: [], hidden: false, attrs, append(...n) { this.children.push(...n); }, remove() { this.removed = true; },
+        setAttribute: (k, v) => attrs.set(k, String(v)), getAttribute: (k) => attrs.get(k) ?? null, classList: { toggle: (c, v) => (v ? cls.add(c) : cls.delete(c), v), contains: (c) => cls.has(c) }, click() { this.onclick?.(); } }; };
+      const doc = { fullscreenElement: null, fullscreenEnabled: api, createElement: mk, addEventListener: on, removeEventListener() {}, fire };
+      doc.documentElement = mk('html');
+      if (api) doc.documentElement.requestFullscreen = () => (refuse ? Promise.reject(new Error('denied')) : (doc.fullscreenElement = doc.documentElement, fire('fullscreenchange'), Promise.resolve()));
+      doc.exitFullscreen = () => { doc.fullscreenElement = null; fire('fullscreenchange'); return Promise.resolve(); };
+      return doc;
+    };
+    const top = { location: { href: 'http://x/live/demo/?embed=1#custom' } }; top.self = top; top.top = top;
+    const framed = { location: top.location, self: {}, top: {} };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // the API: the page goes full screen and back, with a resize each way
+    let d = fakeDoc(), host = d.createElement('div'), sizes = 0;
+    const a = fsm.installFullscreen({ host, doc: d, win: top, onResize: () => sizes++, copy: C });
+    eq([a.mode, host.children.map((c) => c.className), a.button.textContent, a.button.getAttribute('aria-pressed'), a.link.hidden], ['api', ['fs-btn', 'fs-tab'], '⛶', 'false', true], 'a ⛶ button in the room (its new-tab link hidden)');
+    ok(/Full screen 全屏/.test(a.button.title) && a.button.getAttribute('aria-label') === a.button.title, 'it says what it does (title and label)');
+    const s0 = sizes; a.button.click(); await tick();
+    eq([d.fullscreenElement === d.documentElement, a.active(), a.button.getAttribute('aria-pressed'), sizes > s0], [true, true, 'true', true], 'on: the whole page full screen, the renderer resized');
+    ok(/Exit full screen/.test(a.button.title), 'its title now says how to leave');
+    d.exitFullscreen(); eq([a.active(), a.button.getAttribute('aria-pressed')], [false, 'false'], 'the browser\'s Esc (fullscreenchange): off');
+    a.button.click(); await tick(); a.button.click(); await tick(); eq(d.fullscreenElement, null, 'the button again: off');
+    eq(fsm.installFullscreen({ host, doc: d, win: top, copy: C }), a, 'installed twice in one room: the same switch');
+    a.button.click(); await tick(); a.dispose(); eq([d.fullscreenElement, host.__ncbFullscreen], [null, undefined], 'leaving the scene leaves full screen');
+    // no Fullscreen API (an iframe without allow="fullscreen"): maximised in the frame, a new-tab link; Esc leaves
+    d = fakeDoc({ api: false }); host = d.createElement('div');
+    const f = fsm.installFullscreen({ host, doc: d, win: framed, copy: C });
+    eq(f.mode, 'frame'); f.button.click();
+    eq([d.documentElement.classList.contains(fsm.FS_CLASS), f.active(), f.link.hidden, f.link.href, f.link.target], [true, true, false, top.location.href, '_blank'], 'maximised in the frame, with the page\'s own address in a new tab');
+    d.fire('keydown', { key: 'Escape' }); eq([d.documentElement.classList.contains(fsm.FS_CLASS), f.link.hidden], [false, true], 'Esc: back to normal');
+    // a same-origin frame (the NeuChar user center's iframe) grows over its host page while maximised, and goes back
+    d = fakeDoc({ api: false }); host = d.createElement('div');
+    const iframeEl = { style: { cssText: 'min-height: calc(100vh - 220px)' } }, same = { ...framed, frameElement: iframeEl };
+    const m = fsm.installFullscreen({ host, doc: d, win: same, copy: C }); m.button.click();
+    ok(iframeEl.style.cssText.startsWith('min-height: calc(100vh - 220px);') && iframeEl.style.cssText.includes(fsm.FRAME_MAX), `the iframe over the host page: "${iframeEl.style.cssText.slice(0, 60)}…"`);
+    m.button.click(); eq(iframeEl.style.cssText, 'min-height: calc(100vh - 220px)', 'and back to its own style'); m.dispose();
+    // not in a frame: no new-tab link (the page is already its own tab)
+    d = fakeDoc({ api: false }); host = d.createElement('div'); const g = fsm.installFullscreen({ host, doc: d, win: top, copy: C }); g.button.click(); eq(g.link.hidden, true, 'not framed: no new-tab link');
+    // the API refuses (a frame that does not allow it): maximised in the frame instead
+    d = fakeDoc({ refuse: true }); host = d.createElement('div'); const h = fsm.installFullscreen({ host, doc: d, win: framed, copy: C });
+    h.button.click(); await tick(); await tick(); eq([d.documentElement.classList.contains(fsm.FS_CLASS), h.link.hidden], [true, false], 'refused: maximised in the frame, with the link');
+    h.dispose();
+    // never answered (an embedded browser leaves the request pending): maximised after `wait`
+    d = fakeDoc(); d.documentElement.requestFullscreen = () => new Promise(() => {}); host = d.createElement('div');
+    const pnd = fsm.installFullscreen({ host, doc: d, win: framed, copy: C, wait: 5 });
+    pnd.button.click(); await tick(); eq(pnd.active(), false, 'pending: not yet');
+    await new Promise((r) => setTimeout(r, 20)); eq([d.documentElement.classList.contains(fsm.FS_CLASS), pnd.active()], [true, true], 'unanswered: maximised in the frame');
+    pnd.button.click(); eq(d.documentElement.classList.contains(fsm.FS_CLASS), false, '... and the button leaves it'); pnd.dispose();
+    // granted, then left with Esc before `wait`: it stays off (no late maximise)
+    d = fakeDoc(); host = d.createElement('div'); const q = fsm.installFullscreen({ host, doc: d, win: top, copy: C, wait: 5 });
+    q.button.click(); await tick(); d.exitFullscreen(); await new Promise((r) => setTimeout(r, 20));
+    eq([q.active(), d.documentElement.classList.contains(fsm.FS_CLASS)], [false, false], 'full screen, then Esc at once: off, not maximised'); q.dispose();
+    // liveUiFor installs it wherever the renderer's canvas is (Build your own, the edge kit, the Virtual lab), and nowhere without one
+    d = fakeDoc(); host = d.createElement('div'); let rs = 0;
+    const u = lui.liveUiFor({ statusEl: { classList: { toggle() {} } }, getPanel: () => null, room3d: {}, R: { renderer: { domElement: { parentElement: host } }, resize: () => rs++ }, baselineRef: { current: null }, chat: {}, alive: () => true, doc: d });
+    ok(u.fullscreen && host.__ncbFullscreen === u.fullscreen && rs > 0, 'liveUiFor: the switch in the room, resizing the renderer');
+    eq(lui.liveUiFor({ statusEl: {}, getPanel: () => null, room3d: {}, R: {}, baselineRef: { current: null }, chat: {}, alive: () => true, doc: d }).fullscreen, null, 'no renderer canvas: no switch');
+  });
   await check('edge kit · action buttons read as plain verbs ("Show", not "Show kit tm1637"); the aria-label names the device', need(ui)(async ({ eq, ok }) => {
     const { actionLabel } = await import('../js/engine/live.js');
     for (const t of types().filter((x) => x.category === 'Edge kit')) for (const a of t.actions) {

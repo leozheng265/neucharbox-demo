@@ -147,3 +147,11 @@
 .room .viewbtns { position: absolute; left: 10px; top: 10px; z-index: 2; display: flex; gap: 6px; }
 .room .viewbtns .reset { position: static; }
 .room .viewbtns .reset.off { opacity: .6; text-decoration: line-through; } /* ✦ effects switched off */
+/* the 3D view's ⛶ full-screen switch (fullscreen.js), bottom-right of the room in every custom-room scene */
+.room .fs-btn { position: absolute; right: 10px; bottom: 10px; z-index: 4; min-width: 34px; height: 30px; padding: 0 9px; font-size: 16px; line-height: 1; color: #fff; background: rgba(20,30,40,.55); border: 0; border-radius: 999px; cursor: pointer; }
+.room .fs-btn:hover, .room .fs-btn.on { background: rgba(20,30,40,.8); }
+.room .fs-tab { position: absolute; right: 52px; bottom: 13px; z-index: 4; font-size: 11px; color: #fff; background: rgba(20,30,40,.55); padding: 4px 9px; border-radius: 999px; text-decoration: none; }
+.room .fs-tab[hidden] { display: none; }
+/* maximised within its window or frame (no Fullscreen API there): the app over everything */
+html.ncb-max, html.ncb-max body { overflow: hidden; }
+html.ncb-max #app { position: fixed; inset: 0; z-index: 2147483000; background: var(--bg, #fff); }

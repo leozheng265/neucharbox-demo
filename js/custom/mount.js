@@ -83,7 +83,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
   const teardown = () => {
     if (torn) return; torn = true;
     clearTimeout(noticeTimer); clearTimeout(thumbTimer);
-    thumbs?.dispose();
+    thumbs?.dispose(); R.renderer.domElement.parentElement?.__ncbFullscreen?.dispose(); // leave full screen (or the in-frame maximise) with the scene (fullscreen.js)
     controller?.teardown(); placement?.dispose(); inventory?.dispose();
     wiring?.dispose(); tools?.dispose(); audio?.dispose();
     R.dispose();

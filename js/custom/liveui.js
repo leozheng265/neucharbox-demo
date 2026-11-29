@@ -4,6 +4,7 @@
 //   dropGone(store, layout) → a removed device's state goes with it (the controller then starts a new session at Done).
 import { CUSTOM_COPY as C } from './copy.js';
 import { initialFor } from './scene.js';
+import { installFullscreen } from './fullscreen.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -18,7 +19,12 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export function liveUiFor({ statusEl, statusTextEl = statusEl, getPanel, room3d, R, baselineRef, onBackToBuilding, chat, alive, doc = globalThis.document,
   clockCtl = null, editRoot = null, getLive = () => null, tools = null, env = null }) {
   let clockOn = false, clockText = null;
+  // the 3D view's ⛶ full-screen switch (fullscreen.js), in the room that holds the renderer's canvas: every scene that
+  // runs live through here gets it (Build your own, the edge kit, the Virtual lab), with no markup of its own
+  const host = R?.renderer?.domElement?.parentElement ?? null;
+  const fullscreen = host ? installFullscreen({ host, doc, onResize: () => R.resize?.(), copy: C }) : null;
   return {
+    fullscreen,
     alive: () => !!alive(),
     status: (text, bad) => { if (clockOn && clockText && text === clockText) return; statusTextEl.textContent = text; statusEl.classList.toggle('bad', !!bad); },
     editing: (on) => {
