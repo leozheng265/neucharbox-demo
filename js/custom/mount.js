@@ -17,7 +17,7 @@ import { createLive, liveHere, whyOff } from '../engine/live.js';
 import { createLiveView } from '../engine/livechat.js';
 import { createLiveApi } from '../engine/liveapi.js';
 import { createClockCtl } from '../engine/clockctl.js';
-import { createLiveTools } from '../engine/livetools.js';
+import { createLiveTools, switchAction } from '../engine/livetools.js';
 import { socialLinks } from '../engine/social.js';
 import { liveApiBase } from '../live-config.js';
 import { CUSTOM_COPY as C } from './copy.js';
@@ -75,7 +75,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
   let controller = null, placement = null, inventory = null, scene = null, hooks = null, wiring = null, thumbs = null, thumbTimer = 0, tools = null, audio = null;
   const thumbsDone = new Set();
   const baselineRef = { current: null };
-  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false, lastMeasure = 0, lastShot = 0;
+  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false, lastMeasure = 0, lastShot = 0, toolsAt = 0;
   const teardown = () => {
     if (torn) return; torn = true;
     clearTimeout(noticeTimer); clearTimeout(thumbTimer);
@@ -209,6 +209,8 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     const env = createEnvPanel({ onSet: (key, v) => cur()?.setEnv(key, v) });
     tools = createLiveTools($('ltools'), { sections: [env.el], slotFor: (id) => wiring.panel?.slot(id) ?? null, onRun: (id, verb, args) => cur()?.run(id, verb, args),
       onPlant: (d, m) => cur()?.plantFault(d, m), onClearFaults: () => cur()?.clearFaults(), onReset: () => cur()?.reset(),
+      // an edge-kit output's on/off (the pump's set {on}) is one switch that runs the action, no Set button
+      immediate: (d, a) => !!d.type?.startsWith('kit_') && switchAction(a),
       folded: typeof matchMedia === 'function' && matchMedia('(max-width: 959px)').matches });
     liveUi = liveUiFor({
       statusEl, statusTextEl, getPanel: () => wiring.panel, room3d, R, baselineRef, chat, alive: () => isCurrent() && !torn,
@@ -254,6 +256,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     room3d.sync(controller.layout);
     R.onFrame((t) => {
       store.tick(performance.now()); room3d.update(store.state, t); measureTick(performance.now()); camTick(performance.now()); flyTick(performance.now());
+      if (performance.now() - toolsAt > 250) { toolsAt = performance.now(); tools.state(store.state); } // the edge-kit switches follow the devices
       audio.update(store.state, controller.layout, controller.mode === 'run' && !!controller.live?.active); // the buzzer and the speaker, audible
       if (controller.mode === 'run' && controller.canBuild !== shownCanBuild) updateBar(); // a request started or ended
     });

@@ -20,7 +20,7 @@ export const cameraFor = (w, h) => (isPhonePortrait(w, h) ? CAMERA_PHONE : CAMER
 function editOf(t, ui) {
   const out = [];
   for (const e of t.edit || []) {
-    const p = (ui.edit || []).find((x) => x.field === e.field); if (!p) continue;
+    const p = (ui.edit || []).find((x) => x.field === e.field); if (!p || p.action) continue; // `action`: set through that action's own control (livetools.js), no second control for it
     out.push(e.kind === 'number'
       ? { field: e.field, kind: 'slider', min: e.min, max: e.max, step: p.step, scale: p.scale ?? 1, unit: p.unit, label: p.label, top: p.top }
       : e.kind === 'text' ? { field: e.field, kind: 'text', max: e.max, label: p.label } // a short text (edge kit: what the camera sees)

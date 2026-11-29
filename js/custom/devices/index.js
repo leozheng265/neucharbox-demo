@@ -11,6 +11,8 @@
 //             store units; scale × value is what it shows, 100 with '%' for a 0–1 field), a bool a switch. `top` is a
 //             percent slider's readout at 100 (default "full"; never "100%"), the word the card itself uses there. The
 //             range is the catalog's: sceneFor (scene.js) adds min and max. Types with no edit fields leave it out.
+//             `action: verb` (the edge kit's outputs): the field is set through that action's own control on the card
+//             (js/engine/livetools.js), so the card shows no second control for it.
 //   format    the card's status line for a slice: "full" and "closed" at the ends, never "100%" (copy guardrails)
 //   active    optional; true lights the card as on (panel.js guesses from the state without it)
 //   control   the card control, as js/engine/controls.js reads it: { kind: 'bar', field, min, max } · { kind: 'switch',

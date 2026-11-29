@@ -150,7 +150,7 @@ export default {
   // ripples its surface, and the relay's green IN LED lights.
   kit_pump: {
     icon: 'pump', size: 0.5,
-    edit: [{ field: 'on', kind: 'switch', label: 'pump' }],
+    edit: [{ field: 'on', kind: 'switch', label: 'pump', action: 'set' }],
     format: (s) => (s.on ? 'pumping' : 'off'),
     active: (s) => !!s.on,
     control: { kind: 'switch', field: 'on' },
@@ -235,7 +235,7 @@ export default {
   // On, it glows in its colour (and lights the bench with a small point light); off, the dome is milky, faintly tinted.
   kit_led: {
     icon: 'bulb', size: 0.5,
-    edit: [{ field: 'on', kind: 'switch', label: 'LED' }],
+    edit: [{ field: 'on', kind: 'switch', label: 'LED', action: 'set' }],
     format: (s) => (s.on ? `on · ${LED_HEX[s.color] ? s.color : 'red'}` : 'off'),
     active: (s) => !!s.on,
     control: { kind: 'switch', field: 'on' },
@@ -282,7 +282,7 @@ export default {
   // digits, the unlit segments faintly visible; the number is right-aligned without leading zeros.
   kit_tm1637: {
     icon: 'display', size: 0.5,
-    edit: [{ field: 'on', kind: 'switch', label: 'display' }],
+    edit: [{ field: 'on', kind: 'switch', label: 'display', action: 'show' }],
     format: (s) => (s.on ? `shows ${Math.max(0, Math.min(9999, Math.round(num(s.number))))}` : 'blank'),
     active: (s) => !!s.on,
     control: { kind: 'switch', field: 'on' },
@@ -357,7 +357,7 @@ export default {
   // steps. The bracket also stands where the edge kit's ultrasonic sensor looks (measure.js).
   kit_stepper: {
     icon: 'generic', size: 0.5,
-    edit: [{ field: 'angle', kind: 'slider', step: 5, unit: '°', label: 'angle' }],
+    edit: [{ field: 'angle', kind: 'slider', step: 5, unit: '°', label: 'angle', action: 'goto' }],
     format: (s) => (s.moving ? `turning · ${deg360(s.angle)}°` : `at ${deg360(s.angle)}° · ${Math.round(num(s.rpm)) || 10} rpm`),
     active: (s) => !!s.moving,
     control: false,
@@ -446,7 +446,7 @@ export default {
   // (S + −) into the breadboard. On: sound rings spread from it and the buzzer shivers.
   kit_buzzer: {
     icon: 'speaker', size: 0.5,
-    edit: [{ field: 'on', kind: 'switch', label: 'buzzer' }],
+    edit: [{ field: 'on', kind: 'switch', label: 'buzzer', action: 'set' }],
     format: (s) => (s.on ? 'buzzing' : 'quiet'),
     active: (s) => !!s.on,
     control: { kind: 'switch', field: 'on' },
@@ -485,7 +485,7 @@ export default {
   // travel grows with the volume) in the sound's rhythm, and sound rings rise from it.
   kit_speaker: {
     icon: 'speaker', size: 0.5,
-    edit: [{ field: 'playing', kind: 'switch', label: 'play' }, { field: 'volume', kind: 'slider', step: 1, unit: '%', label: 'volume', top: 'max' }],
+    edit: [{ field: 'playing', kind: 'switch', label: 'play', action: 'play' }, { field: 'volume', kind: 'slider', step: 1, unit: '%', label: 'volume', top: 'max', action: 'play' }],
     format: (s) => { const snd = ['beep', 'chime', 'alarm', 'music'].includes(s.sound) ? s.sound : 'beep'; return s.playing ? (num(s.volume) <= 0 ? `playing ${snd} · muted` : `playing ${snd}`) : 'quiet'; },
     active: (s) => !!s.playing,
     control: { kind: 'switch', field: 'playing' },
@@ -548,7 +548,7 @@ export default {
   // thresholded, so every pixel is fully lit or dark, as on the real panel; word-wrapped to four lines of 16.
   kit_oled: {
     icon: 'display', size: 0.5,
-    edit: [{ field: 'on', kind: 'switch', label: 'screen' }],
+    edit: [{ field: 'on', kind: 'switch', label: 'screen', action: 'show' }],
     format: (s) => {
       const txt = String(s.text ?? '').replace(/\s+/g, ' ').trim();
       if (!s.on || !txt) return 'blank';

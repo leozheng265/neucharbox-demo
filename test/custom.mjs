@@ -259,7 +259,8 @@ export async function customChecks({ report, guardHits }) {
       for (const e of cat) {
         const p = pres.find((x) => x.field === e.field), at = `${t.type}.${e.field}`; if (!p) continue;
         fields++;
-        ok(Object.keys(p).every((k) => ['field', 'kind', 'step', 'scale', 'unit', 'label', 'top'].includes(k)), `${at}: only field, kind, step, scale, unit, label, top (the range is the catalog's)`);
+        ok(Object.keys(p).every((k) => ['field', 'kind', 'step', 'scale', 'unit', 'label', 'top', 'action'].includes(k)), `${at}: only field, kind, step, scale, unit, label, top, action (the range is the catalog's)`);
+        if (p.action != null) ok((t.actions || []).some((a) => a.verb === p.action), `${at}: set through its type's own action "${p.action}"`);
         ok(p.top == null || (p.kind === 'slider' && p.unit === '%'), `${at}: a top word only on a percent slider`);
         if (e.kind === 'bool') { eq(p.kind, 'switch', `${at} kind`); ok(p.step == null && p.scale == null && p.unit == null, `${at}: a switch has no step, scale or unit`); continue; }
         if (e.kind === 'text') { eq(p.kind, 'text', `${at} kind`); ok(p.step == null && p.scale == null && p.unit == null, `${at}: a text field has no step, scale or unit`); continue; }
@@ -347,6 +348,17 @@ export async function customChecks({ report, guardHits }) {
     }
     const src = (await import('node:fs')).readFileSync(new URL('../js/engine/livetools.js', import.meta.url), 'utf8');
     ok(src.includes("go.setAttribute('aria-label', `${d.name}: ${label}`)"), 'aria-label "<device name>: <verb>"');
+  }));
+  await check('edge kit · an output has one control per thing it does (its action), a sensor keeps its value and 手动 manual', need(ui, sc)(async ({ eq, ok }) => {
+    const { switchAction } = await import('../js/engine/livetools.js'), [pre] = kitMods;
+    const s = sc.sceneFor(pre.edgeKitLayout()), init = sc.initialFor(s);
+    const outs = ['kit_pump', 'kit_led', 'kit_buzzer', 'kit_tm1637', 'kit_oled', 'kit_stepper', 'kit_speaker'];
+    for (const id of outs) eq(editsFor(id, s.devices[id], init[id]), [], `${id}: no hand edit beside its actions`);
+    for (const id of s.deviceOrder) if (!outs.includes(id)) ok(editsFor(id, s.devices[id], init[id]).length > 0, `${id}: a sensor keeps its own value control`);
+    const sw = types().filter((t) => t.category === 'Edge kit').flatMap((t) => t.actions.filter(switchAction).map((a) => `${t.type}.${a.verb}`));
+    eq(sw.sort(), ['kit_buzzer.set', 'kit_led.set', 'kit_pump.set'], 'the on/off actions that become one switch');
+    const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
+    ok(mount.includes("immediate: (d, a) => !!d.type?.startsWith('kit_') && switchAction(a)") && mount.includes('tools.state(store.state)'), 'mount.js: kit switches run at once and follow the state');
   }));
   await check('edge kit · the AI camera\'s picture is drawn from its own eye, facing where it faces', need(ui, r3)(async ({ eq, ok }) => {
     const cv = await import('../js/custom/camview.js'), [pre] = kitMods;
@@ -572,7 +584,8 @@ export async function customChecks({ report, guardHits }) {
       for (const id of s.deviceOrder) {
         const t = cat.typeOf(s.devices[id].type);
         const got = editsFor(id, s.devices[id], init[id]).map((e) => ({ path: e.path, kind: e.kind, min: e.min, max: e.max, value: e.value }));
-        const want = (t.edit || []).map((e) => ({ path: `${id}.${e.field}`, kind: e.kind === 'bool' ? 'switch' : e.kind === 'text' ? 'text' : 'slider', min: e.min, max: e.max, value: t.initial[e.field] }));
+        const viaAction = new Set((ui.DEVICE_UI[t.type]?.edit || []).filter((p) => p.action).map((p) => p.field)); // set through an action's control (the edge kit's outputs)
+        const want = (t.edit || []).filter((e) => !viaAction.has(e.field)).map((e) => ({ path: `${id}.${e.field}`, kind: e.kind === 'bool' ? 'switch' : e.kind === 'text' ? 'text' : 'slider', min: e.min, max: e.max, value: t.initial[e.field] }));
         eq(got, want, id); seen++;
         for (const e of editsFor(id, s.devices[id], init[id])) if (e.kind === 'slider') ok(Number.isFinite(e.step) && e.step > 0 && e.scale > 0, `${e.path}: step ${e.step}, scale ${e.scale}`);
         if (id === 'floor_lamp_2') numbered++;
@@ -594,7 +607,7 @@ export async function customChecks({ report, guardHits }) {
       const s = sc.sceneFor(L), init = sc.initialFor(s);
       for (const id of s.deviceOrder) sliders.push(...editsFor(id, s.devices[id], init[id]).filter((e) => e.kind === 'slider'));
     }
-    eq(sliders.length, 5 + types().reduce((a, t) => a + (t.edit || []).filter((e) => e.kind === 'number').length, 0), 'Home\'s 5 sliders and one per catalog number field');
+    eq(sliders.length, 5 + types().reduce((a, t) => a + (t.edit || []).filter((e) => e.kind === 'number' && !(ui.DEVICE_UI[t.type]?.edit || []).some((p) => p.field === e.field && p.action)).length, 0), 'Home\'s 5 sliders and one per catalog number field');
     for (const e of sliders) for (const v of [e.min, e.max]) {
       const text = editValueText(e, v);
       ok(typeof text === 'string' && text && !/undefined|NaN|null/.test(text), `${e.path} at ${v}: "${text}"`);

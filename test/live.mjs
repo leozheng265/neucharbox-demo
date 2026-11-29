@@ -13,7 +13,7 @@ import { createLiveApi, LiveError } from '../js/engine/liveapi.js';
 import { createSseParser, openEventStream } from '../js/engine/sse.js';
 import { createLive, LIVE_COPY, eventLine, liveDevicesOf, actionLabel, liveHere } from '../js/engine/live.js';
 import { createLiveView } from '../js/engine/livechat.js';
-import { createLiveTools } from '../js/engine/livetools.js';
+import { createLiveTools, switchAction } from '../js/engine/livetools.js';
 import { createLiveEntry } from '../js/engine/liveentry.js';
 import { FRESH_START } from '../js/engine/flow.js';
 
@@ -845,6 +845,29 @@ export async function liveChecks({ report, initialOf, guardHits }) {
     eq(x.one('act-go').title, '<b>bold</b>', 'server text as text');
     eq(actionLabel({ name: 'read_soil_sensor_2' }), 'Read soil sensor 2');
     eq([actionLabel({ verb: 'show', name: 'show_kit_tm1637' }), actionLabel({ verb: 'read', name: 'read_soil_sensor_2' }), actionLabel({ verb: 'set_lamp', name: 'set_lamp' }), actionLabel({ verb: 'go' })], ['Show', 'Read', 'Set lamp', 'Go'], 'a per-device name: the verb alone; a scene action named as its verb: unchanged');
+  });
+
+  await check('tools · an immediate action (a switch): no button, a flip runs it at once, its controls follow the state', () => {
+    const pump = { id: 'x', type: 'kit_pump', name: 'Water pump', status: 'online', faultModes: [], actions: [
+      { verb: 'set', name: 'set_x', kind: 'write', description: 'Turn it on or off.', parameters: { type: 'object', properties: { on: { type: 'boolean' }, color: { type: 'string', enum: ['red', 'green'] } }, required: ['on'] } },
+      { verb: 'beep', name: 'beep_x', kind: 'write', description: '', parameters: { type: 'object', properties: { times: { type: 'integer', minimum: 1, maximum: 10 } } } }] };
+    let t = 0;
+    const r = toolsRig({ immediate: (d, a) => d.type === 'kit_pump' && switchAction(a), now: () => t });
+    r.tools.devices([pump]); r.tools.controls({ enabled: true, acting: null });
+    const set = r.slots.x.all('act').find((a) => a.dataset.verb === 'set'), beep = r.slots.x.all('act').find((a) => a.dataset.verb === 'beep');
+    eq([set.all('act-go').length, beep.all('act-go').length], [0, 1], 'the switch action has no button; the other keeps its own');
+    ok(set.classList.contains('act-now'), 'marked act-now');
+    const sw = set.one('ap-sw'), sel = set.one('ap-sel');
+    eq(sw.getAttribute('aria-label'), 'Water pump: Set on', 'the switch names the device and the action');
+    sw.click(); eq(r.runs.at(-1), ['x', 'set', { on: true, color: 'red' }], 'a flip runs set at once');
+    sel.value = '1'; sel.onchange(); eq(r.runs.at(-1), ['x', 'set', { on: true, color: 'green' }], 'a colour change runs it too');
+    r.tools.state({ x: { on: false, color: 'red' } }); eq([sw.getAttribute('aria-checked'), sel.value], ['true', '1'], 'not moved by the state for 2 s after a change');
+    t = 2500; r.tools.state({ x: { on: false, color: 'red' } }); eq([sw.getAttribute('aria-checked'), sel.value], ['false', '0'], 'then it shows the device');
+    r.tools.state({ x: { on: true } }); eq(sw.getAttribute('aria-checked'), 'true', 'turned on by someone else (the box): the switch is on');
+    r.tools.controls({ enabled: false, acting: null }); ok(sw.disabled && sel.disabled, 'off with the other controls');
+    const n = r.runs.length; sw.click(); eq(r.runs.length, n, 'a disabled switch runs nothing');
+    r.tools.controls({ enabled: false, acting: { id: 'x', verb: 'set' } }); eq(set.getAttribute('aria-busy'), 'true', 'busy while it plays');
+    eq([switchAction(pump.actions[0]), switchAction(pump.actions[1]), switchAction({ parameters: { properties: {} } })], [true, false, false], 'switchAction');
   });
 
   await check('tools · busy: every button disabled while one plays, its own says Running…; the result shows under it, red when it failed', () => {

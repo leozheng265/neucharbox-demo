@@ -22,7 +22,12 @@ const stepFor = (p, min, max) => (p.type === 'integer' ? 1 : finite(p.multipleOf
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const round = (v, step) => Math.round(Math.round(v / step) * step * 1e6) / 1e6;
 
-export function createLiveTools(root, { doc = globalThis.document, slotFor = () => null, onRun = () => {}, onPlant = () => {}, onClearFaults = () => {}, onReset = () => {}, folded = false, maxLines = 200, sections = [] } = {}) {
+// An action that is a switch: its parameters are booleans and choices only, one boolean at least (set {on, color?}).
+export const switchAction = (a) => { const ps = Object.values(a?.parameters?.properties ?? {}); return ps.some((p) => p?.type === 'boolean') && ps.every((p) => p?.type === 'boolean' || (Array.isArray(p?.enum) && p.enum.length > 0)); };
+
+// immediate(device, action): true for an action whose controls run it as soon as one changes, with no button (Build
+// your own's edge-kit switches: the pump's set {on}); state(all) then keeps those controls on the device's state.
+export function createLiveTools(root, { doc = globalThis.document, slotFor = () => null, onRun = () => {}, onPlant = () => {}, onClearFaults = () => {}, onReset = () => {}, folded = false, maxLines = 200, sections = [], immediate = () => false, now = () => Date.now() } = {}) {
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
 
@@ -77,7 +82,8 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
 
   // ---- action controls on the cards ----
   const cards = new Map(); // id → { slot, rows: Map(verb → { go, res, label }) }
-  function paramControl(key, p, required) {
+  // One control per parameter: { row, el (the input), value(), set(v) }. changed() runs after the visitor changes it.
+  function paramControl(key, p, required, changed = () => {}) {
     const row = el('span', `ap ap-${p.enum ? 'enum' : p.type || 'any'}`), lab = el('span', 'ap-lab', words(key));
     row.dataset.param = key;
     if (required) row.dataset.required = 'true';
@@ -86,22 +92,23 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
       p.enum.forEach((v, i) => { const o = el('option', null, String(v)); o.value = String(i); s.appendChild(o); });
       const at = p.enum.findIndex((v) => v === p.default); s.value = String(at >= 0 ? at : 0);
       s.setAttribute('aria-label', words(key));
+      s.onchange = () => changed();
       row.append(lab, s);
-      return { row, value: () => p.enum[Number(s.value)] };
+      return { row, el: s, value: () => p.enum[Number(s.value)], set: (v) => { const i = p.enum.indexOf(v); if (i >= 0 && s.value !== String(i)) s.value = String(i); } };
     }
     if (p.type === 'boolean') {
       const sw = btn('sw ap-sw'); sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', words(key));
       let on = p.default === true;
       const show = () => { sw.setAttribute('aria-checked', String(on)); sw.classList.toggle('on', on); };
-      sw.onclick = () => { on = !on; show(); };
+      sw.onclick = () => { if (sw.disabled) return; on = !on; show(); changed(); };
       show(); row.append(sw, lab);
-      return { row, value: () => on };
+      return { row, el: sw, value: () => on, set: (v) => { if (on !== !!v) { on = !!v; show(); } } };
     }
     if (p.type === 'number' || p.type === 'integer') {
       const min = finite(p.minimum) ? p.minimum : finite(p.exclusiveMinimum) ? p.exclusiveMinimum : null;
       const max = finite(p.maximum) ? p.maximum : finite(p.exclusiveMaximum) ? p.exclusiveMaximum : null;
       const input = el('input', 'ap-num'); input.setAttribute('aria-label', words(key));
-      const start = finite(p.default) ? p.default : min ?? 0;
+      const start = finite(p.default) ? p.default : min != null && min < 0 && (max == null || max > 0) ? 0 : min ?? 0; // a range across zero starts at zero (the stepper's −720…720)
       if (min != null && max != null && max > min) {
         const step = stepFor(p, min, max), val = el('span', 'ap-val');
         input.type = 'range'; input.className = 'ap-range edit-range'; input.min = String(min); input.max = String(max); input.step = String(step);
@@ -114,13 +121,13 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
         input.step = p.type === 'integer' ? '1' : 'any'; input.value = String(start);
         row.append(lab, input);
       }
-      return { row, value: () => { const v = Number(input.value); return p.type === 'integer' ? Math.round(v) : v; } };
+      return { row, el: input, value: () => { const v = Number(input.value); return p.type === 'integer' ? Math.round(v) : v; }, set: (v) => { if (finite(v)) { input.value = String(v); input.oninput?.(); } } };
     }
     if (p.type === 'string') {
       const input = el('input', 'ap-text'); input.type = 'text'; input.maxLength = 80; input.setAttribute('aria-label', words(key));
       input.value = typeof p.default === 'string' ? p.default : '';
       row.append(lab, input);
-      return { row, value: () => input.value };
+      return { row, el: input, value: () => input.value, set: (v) => { if (typeof v === 'string') input.value = v; } };
     }
     return null; // a kind of parameter the page can't offer: the server's validator says what it needs
   }
@@ -133,18 +140,29 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
       const row = el('span', `act act-${a.kind}`); row.dataset.verb = a.verb;
       const props = a.parameters?.properties && typeof a.parameters.properties === 'object' ? a.parameters.properties : {};
       const req = new Set(Array.isArray(a.parameters?.required) ? a.parameters.required : []);
-      const ctls = [];
+      const ctls = [], label = actionLabel(a), res = el('span', 'act-res');
+      const run = () => { const args = {}; for (const [k, c] of ctls) args[k] = c.value(); onRun(d.id, a.verb, args); };
+      const now0 = !!immediate(d, a), r = { go: null, res, label, ctls, now: now0, at: -Infinity, row };
+      // an immediate action runs when one of its controls changes: what the visitor flips is the call the box makes
+      const changed = now0 ? () => { if (!enabled) return; r.at = now(); run(); } : undefined;
       const params = el('span', 'act-params');
-      for (const [k, p] of Object.entries(props)) { const c = p && typeof p === 'object' ? paramControl(k, p, req.has(k)) : null; if (c) { ctls.push([k, c]); params.appendChild(c.row); } }
-      const label = actionLabel(a), go = btn('btn small act-go', label), res = el('span', 'act-res');
-      if (a.description) go.title = a.description;
-      go.setAttribute('aria-label', `${d.name}: ${label}`);
+      for (const [k, p] of Object.entries(props)) { const c = p && typeof p === 'object' ? paramControl(k, p, req.has(k), changed) : null; if (c) { ctls.push([k, c]); params.appendChild(c.row); } }
       res.hidden = true; res.setAttribute('aria-live', 'polite');
-      go.onclick = () => { if (go.disabled) return; const args = {}; for (const [k, c] of ctls) args[k] = c.value(); onRun(d.id, a.verb, args); };
       if (ctls.length) row.appendChild(params);
-      row.append(go, res);
+      if (now0) {
+        row.classList.add('act-now');
+        if (a.description) row.title = a.description;
+        for (const [k, c] of ctls) c.el.setAttribute('aria-label', `${d.name}: ${label} ${words(k)}`);
+      } else {
+        const go = r.go = btn('btn small act-go', label);
+        if (a.description) go.title = a.description;
+        go.setAttribute('aria-label', `${d.name}: ${label}`);
+        go.onclick = () => { if (!go.disabled) run(); };
+        row.appendChild(go);
+      }
+      row.appendChild(res);
       slot.appendChild(row);
-      rows.set(a.verb, { go, res, label });
+      rows.set(a.verb, r);
     }
     cards.set(d.id, { slot, rows });
   }
@@ -154,6 +172,7 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
   function sync() {
     for (const [id, c] of cards) for (const [verb, r] of c.rows) {
       const mine = !!acting && acting.id === id && acting.verb === verb;
+      if (r.now) { for (const [, c] of r.ctls) c.el.disabled = !enabled; r.row.classList.toggle('running', mine); if (mine) r.row.setAttribute('aria-busy', 'true'); else r.row.removeAttribute('aria-busy'); continue; }
       r.go.disabled = !enabled; r.go.classList.toggle('running', mine); r.go.textContent = mine ? C.running : r.label;
       if (mine) r.go.setAttribute('aria-busy', 'true'); else r.go.removeAttribute('aria-busy');
     }
@@ -175,6 +194,17 @@ export function createLiveTools(root, { doc = globalThis.document, slotFor = () 
       fillDevices();
     },
     controls({ enabled: on = false, acting: a = null } = {}) { enabled = !!on; acting = a; sync(); },
+    // The devices' state (the store's): an immediate action's controls show it (the pump's switch is on while the pump
+    // runs, whoever turned it on), except while it plays or for 2 s after the visitor changed one.
+    state(all) {
+      for (const [id, c] of cards) {
+        const s = all?.[id]; if (!s || typeof s !== 'object') continue;
+        for (const [verb, r] of c.rows) {
+          if (!r.now || (acting && acting.id === id && acting.verb === verb) || now() - r.at < 2000) continue;
+          for (const [k, ctl] of r.ctls) if (k in s) ctl.set(s[k]);
+        }
+      }
+    },
     // An action's answer under its button: the device's text, red when it failed.
     result(id, verb, { ok = true, text = '' } = {}) {
       const r = cards.get(id)?.rows.get(verb); if (!r) return;
