@@ -410,6 +410,71 @@ export async function customChecks({ report, guardHits }) {
     const f2 = pump.fill; run(1); ok(pump.fill > f2, 'effects off: the water still rises');
     room.effects.set(true); run(0.3); ok(rings('kit_buzzer') && beam().visible, 'effects on again: back');
   }));
+  await check('desk 2 · a 3.2 × 2.0 m workbench: the preset spaced out, the car clear; a room saved on desk 1 moves onto it, nothing overlapping or floating', mods(async ({ eq, ok }) => {
+    const pre = await import('../js/custom/presets.js'), asm = await import('../js/custom/assembly.js'), { DESK, DESK_V, OLD_DESKS, KIT_ON_DESK, onDesk, surfaceUnder, ROOM, HUB_HOME } = lay;
+    eq([DESK.w, DESK.d, DESK.top, DESK_V], [3.2, 2.0, 0.9, 2], 'desk 2: 3.2 × 2.0 m, 0.9 m high');
+    ok(DESK.z - DESK.d / 2 - (HUB_HOME.z + 0.25) >= 0.3 && ROOM.w / 2 - DESK.w / 2 >= 2 && ROOM.d / 2 - (DESK.z + DESK.d / 2) >= 2, 'walking room: 30 cm+ behind (the hub\'s table), 2 m+ at the sides and in front');
+    const P = pre.edgeKitLayout(), loose = P.devices.filter((d) => !d.mount), car = P.props[0];
+    eq(P.desk, DESK_V, 'the preset is laid out on desk 2');
+    ok(loose.every((d) => onDesk(d)) && loose.length === 12, 'the 12 loose modules on the desk');
+    let near = Infinity; for (const a of loose) for (const b of loose) if (a !== b) near = Math.min(near, Math.hypot(a.x - b.x, a.z - b.z));
+    ok(near >= 0.59, `the modules 60 cm apart (were 44): nearest ${near.toFixed(2)} m`);
+    ok(loose.every((d) => !asm.inFootprint(car, d, 0.2)) && onDesk(car), 'the car on the desk, clear of every module');
+    // a room saved on desk 1 (no desk key): the old preset's spots and car, a lamp just off desk 1 but under desk 2, a lamp far off
+    const old = OLD_DESKS[1], cols = [-0.88, -0.44, 0, 0.44, 0.88], rows = [-0.55, -0.12, 0.31], kit = pre.EDGE_KIT_TYPES.filter((t) => !['kit_ultrasonic', 'kit_camera', 'kit_dht11'].includes(t));
+    const saved = { v: 1, hub: { x: 0, z: -2.4 }, props: [{ id: 'chassis', type: 'chassis', x: old.x + 0.62, z: old.z + 0.36, rot: 270 }],
+      devices: [...kit.map((t, i) => ({ id: t, type: t, x: old.x + cols[i % 5], z: old.z + rows[Math.floor(i / 5)], rot: 0 })),
+        { id: 'kit_ultrasonic', type: 'kit_ultrasonic', x: 0, z: 0, rot: 0, mount: { to: 'chassis', slot: 'front' } },
+        { id: 'floor_lamp', type: 'floor_lamp', x: 1.45, z: -1.0, rot: 0 }, { id: 'floor_lamp_2', type: 'floor_lamp', x: -3.2, z: 2.2, rot: 0 }] };
+    const L = lay.loadLayout({ getItem: () => JSON.stringify(saved) }), at = (id) => L.devices.find((d) => d.id === id);
+    eq(L.desk, DESK_V, 'loaded onto desk 2');
+    ok(kit.every((t) => onDesk(at(t)) && surfaceUnder(at(t)) === DESK), 'every module still on the desk (on it, not floating)');
+    let gap = Infinity; for (const a of kit) for (const b of kit) if (a !== b) gap = Math.min(gap, Math.hypot(at(a).x - at(b).x, at(a).z - at(b).z));
+    ok(gap >= KIT_ON_DESK, `no two modules overlap (nearest ${gap.toFixed(2)} m)`);
+    const sx = (x) => DESK.x + (x - old.x) * (DESK.w / old.w), sz = (z) => DESK.z + (z - old.z) * (DESK.d / old.d);
+    ok(Math.abs(at('kit_pump').x - sx(old.x + cols[0])) < 1e-3 && Math.abs(at('kit_pump').z - sz(old.z + rows[0])) < 1e-3, 'each keeps its place relative to the desk, spread to its size');
+    ok(Math.abs(L.props[0].x - sx(old.x + 0.62)) < 1e-3 && onDesk(L.props[0]), 'the car too');
+    eq(at('kit_ultrasonic').mount, { to: 'chassis', slot: 'front' }, 'what is on the car stays on it');
+    ok(Math.hypot(at('kit_ultrasonic').x - L.props[0].x, at('kit_ultrasonic').z - L.props[0].z) < 0.6, '... and went with it');
+    ok(!onDesk(at('floor_lamp')), `a floor lamp now under the bigger desk moves off it (${at('floor_lamp').x}, ${at('floor_lamp').z})`);
+    eq([at('floor_lamp_2').x, at('floor_lamp_2').z], [-3.2, 2.2], 'one far from it stays');
+    // saved again and loaded: no second move
+    const again = lay.loadLayout({ getItem: () => JSON.stringify(L) });
+    eq(again.devices.map((d) => [d.id, d.x, d.z]), L.devices.map((d) => [d.id, d.x, d.z]), 'a desk-2 room loads where it was');
+    // the preset on desk 2, saved and loaded: unchanged
+    const P2 = lay.loadLayout({ getItem: () => JSON.stringify(P) });
+    eq(P2.devices.map((d) => [d.id, d.x, d.z]), P.devices.map((d) => [d.id, d.x, d.z]), 'the preset loads unchanged');
+  }));
+  await check('camera · free movement in the custom room: pan anywhere over the floor, WASD/arrows walk the way it faces, zoom to the cursor, the camera kept above the floor; other scenes as before', async ({ eq, ok }) => {
+    const { THREE } = await env(), wk = await import('../js/engine/walk.js'), sc = await import('../js/custom/scene.js'), { ROOM, DESK } = await import('../js/custom/layout.js');
+    for (const C of [sc.CAMERA, sc.CAMERA_PHONE]) {
+      ok(C.walk && C.zoomToCursor && C.minDistance <= 0.6, 'walking, zoom to the cursor, close-ups down to 0.6 m');
+      const PB = C.panBounds; ok(PB.x[0] <= -ROOM.w / 2 + 0.3 && PB.x[1] >= ROOM.w / 2 - 0.3 && PB.z[0] <= -ROOM.d / 2 + 0.3 && PB.z[1] >= ROOM.d / 2 - 0.3 && PB.y[0] >= 0, 'the point of view may go anywhere over the floor, never under it');
+      ok(C.cameraBounds.y[0] > 0 && C.position.every((v, i) => v >= C.cameraBounds['xyz'[i]][0] && v <= C.cameraBounds['xyz'[i]][1]), 'the camera above the floor, its preset view inside its bounds');
+      ok(DESK.x - DESK.w / 2 >= PB.x[0] && DESK.x + DESK.w / 2 <= PB.x[1], 'the whole desk reachable');
+    }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z), out = V(0, 0, 0);
+    // looking down -z from 4 m away (a step 6 % of that: 24 cm)
+    const cam = V(0, 2, 4), tgt = V(0, 2, 0);
+    const d = (code) => { const r = wk.walkDelta(cam, tgt, code, out); return r && r.toArray().map((v) => +v.toFixed(3)); };
+    eq([d('KeyW'), d('ArrowUp'), d('KeyS'), d('KeyA'), d('KeyD'), d('KeyE'), d('KeyQ')], [[0, 0, -0.24], [0, 0, -0.24], [0, 0, 0.24], [-0.24, 0, 0], [0.24, 0, 0], [0, 0.24, 0], [0, -0.24, 0]], 'W forward, S back, A left, D right, E up, Q down');
+    eq(d('KeyX'), null, 'another key: no walk');
+    const high = V(3, 8, 3), mid = V(0, 0, 0); wk.walkDelta(high, mid, 'KeyW', out);
+    ok(Math.abs(out.y) < 1e-9 && Math.abs(Math.hypot(out.x, out.z) - 0.5) < 1e-9, 'from high up, W stays on the floor plane (at most 50 cm a step)');
+    eq([wk.walkStep(0.5), wk.walkStep(100)], [0.08, 0.5], 'a step from 8 cm (close up) to 50 cm');
+    // walking stays inside the custom room's pan bounds (a long hold of D, then Q), and the camera moves with the target
+    const PB = sc.CAMERA.panBounds, c2 = V(...sc.CAMERA.position), t2 = V(...sc.CAMERA.target), tmp = V(0, 0, 0), off0 = c2.clone().sub(t2);
+    for (let i = 0; i < 200; i++) wk.walkApply(c2, t2, 'KeyD', PB, tmp);
+    for (let i = 0; i < 200; i++) wk.walkApply(c2, t2, 'KeyQ', PB, tmp);
+    for (let i = 0; i < 200; i++) wk.walkApply(c2, t2, 'KeyW', PB, tmp);
+    ok(t2.x >= PB.x[0] - 1e-9 && t2.x <= PB.x[1] + 1e-9 && t2.z >= PB.z[0] - 1e-9 && t2.z <= PB.z[1] + 1e-9 && Math.abs(t2.y - PB.y[0]) < 1e-9, `held keys stop at the room's bounds (${t2.toArray().map((v) => v.toFixed(2))})`);
+    ok(c2.clone().sub(t2).distanceTo(off0) < 1e-9, 'the camera moved with the target: the same view angle');
+    eq(wk.walkApply(c2, t2, 'KeyX', PB, tmp), false, 'another key: nothing');
+    const rsrc = (await import('node:fs')).readFileSync(new URL('../js/engine/renderer.js', import.meta.url), 'utf8');
+    ok(rsrc.includes('if (!camOpts.walk) { controls.listenToKeyEvents(canvas);') && rsrc.includes('controls.zoomToCursor = !!camOpts.zoomToCursor'), 'renderer: only a scene that asks walks and zooms to the cursor (Home and the story scenes as before)');
+    const psrc = (await import('node:fs')).readFileSync(new URL('../js/custom/placement.js', import.meta.url), 'utf8');
+    ok(psrc.includes("(e.pointerType === 'mouse' && e.button !== 0)") && psrc.includes('pointers.size > 1'), 'a device takes only a left press (right-drag and two fingers move the view)');
+  });
   await check('inventory · no "new" badge on any tile (every type, every category, the Virtual lab\'s extra types too); the ✓ "in your room" mark stays', async ({ eq, ok }) => {
     const inv = await import('../js/custom/inventory.js'), { CATALOG } = await import('../js/custom/catalog.js');
     // an element that takes anything: innerHTML is kept, every query gives another such element

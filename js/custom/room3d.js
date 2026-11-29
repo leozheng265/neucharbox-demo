@@ -126,7 +126,9 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       P.box(DESK.w + 0.008, sk, 0.003, hem, 0, T - sk / 2, DESK.d / 2 + 0.0035), P.box(DESK.w + 0.008, sk, 0.003, hem, 0, T - sk / 2, -DESK.d / 2 - 0.0035),
       P.box(0.003, sk, DESK.d + 0.008, hem, DESK.w / 2 + 0.0035, T - sk / 2, 0), P.box(0.003, sk, DESK.d + 0.008, hem, -DESK.w / 2 - 0.0035, T - sk / 2, 0),
     ], hem, { consume: true }); skirt.name = 'workbench_cover_hem';
-    const legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => P.box(0.05, legH, 0.05, steel, sx * (DESK.w / 2 - 0.06), legH / 2, sz * (DESK.d / 2 - 0.06)));
+    // four corner legs, and a middle pair on a desk over 2.6 m long (a 3.2 m top would sag between corners)
+    const legX = DESK.w > 2.6 ? [-1, 0, 1] : [-1, 1];
+    const legs = legX.flatMap((sx) => [-1, 1].map((sz) => P.box(0.05, legH, 0.05, steel, sx * (DESK.w / 2 - 0.06), legH / 2, sz * (DESK.d / 2 - 0.06))));
     const rails = [-1, 1].map((sz) => P.box(DESK.w - 0.12, 0.04, 0.03, steel, 0, T - mat - board - 0.03, sz * (DESK.d / 2 - 0.06)));
     const frame = mergeMeshes(THREE, [...legs, ...rails], steel, { consume: true }); frame.name = 'workbench_frame';
     const shelf = P.box(DESK.w - 0.14, 0.025, DESK.d - 0.14, wood, 0, 0.18, 0); shelf.name = 'workbench_shelf';

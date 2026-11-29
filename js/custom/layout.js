@@ -1,5 +1,6 @@
 // The room layout model: where each device stands. Pure data, no DOM and no THREE. Every function returns a new layout.
-//   layout = { v: 1, hub: {x, z}, devices: [{ id, type, x, z, rot, mount? }], props?: [{ id, type, x, z, rot }] }
+//   layout = { v: 1, desk: DESK_V, hub: {x, z}, devices: [{ id, type, x, z, rot, mount? }], props?: [{ id, type, x, z, rot }] }
+//   desk: which workbench the room was laid out on (loadLayout moves an older room onto this one, migrateDesk).
 //   props: things that are not devices (assembly.js: the robot car chassis). A device with mount: { to, slot } sits in
 //   that prop's slot; its x, z and rot follow the prop (kept here, so the rest of the page reads them as before).
 //   The floor is centred at the origin (x -4..4, z -3..3). Wall devices sit on a back wall: z = -3 (rot 0) or x = -4 (rot 90),
@@ -19,16 +20,20 @@ const WIN_MARGIN = 0.04; // the window's casing stands 2.5 cm past its opening
 // centre is over it stands on it (room3d.js lifts it). An edge-kit module is always on it or mounted on a robot car,
 // never on the floor (it has no stand of its own in the room): added, dragged, dropped, taken off a car or loaded from
 // an older saved room, it lands on the desk (deskPlace, clampToDesk). Other new floor devices keep off it.
-export const DESK = { x: 0, z: -1.0, w: 2.4, d: 1.6, top: 0.9 };
+// Desk 2 (2026-11-29): 3.2 x 2.0 m, its centre 20 cm forward of desk 1's so its back edge keeps 35 cm from the hub's
+// table at the back wall; 2.4 m of floor either side and 2 m in front.
+export const DESK = { x: 0, z: -0.8, w: 3.2, d: 2.0, top: 0.9 };
+export const DESK_V = 2;
+export const OLD_DESKS = { 1: { x: 0, z: -1.0, w: 2.4, d: 1.6 } }; // the desks rooms were saved on before, by DESK_V
 export const KIT_ON_DESK = 0.42; // an edge-kit module's footprint on the desk (its breadboard and parts), m
-export const DESK_COLS = [-0.88, -0.44, 0, 0.44, 0.88], DESK_ROWS = [-0.55, -0.12, 0.31]; // the desk's spots, from its centre
+export const DESK_COLS = [-1.2, -0.6, 0, 0.6, 1.2], DESK_ROWS = [-0.68, -0.08, 0.52]; // the desk's spots, from its centre
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 const mountOf = (type) => typeOf(type)?.mount ?? 'floor';
 
-export const emptyLayout = () => ({ v: 1, hub: { ...HUB_HOME }, devices: [] });
+export const emptyLayout = () => ({ v: 1, desk: DESK_V, hub: { ...HUB_HOME }, devices: [] });
 
 export const onDesk = (p) => !!p && num(p.x) && num(p.z) && Math.abs(p.x - DESK.x) <= DESK.w / 2 + 1e-9 && Math.abs(p.z - DESK.z) <= DESK.d / 2 + 1e-9;
 // What a device stands on: the desk (a floor device over it) or null (the floor, a wall, the ceiling). The one place
@@ -164,7 +169,7 @@ export function addProp(layout, type = 'chassis') {
   const used = new Set(props.map((q) => q.id)); let n = 1; while (used.has(n <= 1 ? type : `${type}_${n}`)) n++;
   const id = n <= 1 ? type : `${type}_${n}`;
   const clear = (q) => layout.devices.every((d) => d.mount || !inFootprint(q, d, 0.2)) && props.every((o) => Math.hypot(o.x - q.x, o.z - q.z) >= CHASSIS.size);
-  const onDeskSpots = [[0.62, 0.42], [-0.62, 0.42], [0, 0.42]].map(([dx, dz]) => ({ x: r4(DESK.x + dx), z: r4(DESK.z + dz), rot: 270 }));
+  const onDeskSpots = [[0.85, 0.5], [-0.85, 0.5], [0, 0.5]].map(([dx, dz]) => ({ x: r4(DESK.x + dx), z: r4(DESK.z + dz), rot: 270 }));
   const spot = onDeskSpots.find(clear) ?? { ...freeSpot(layout, 'floor', CHASSIS.size), rot: 0 };
   return { layout: { ...copy(layout, layout.devices), props: [...props.map((q) => ({ ...q })), { id, type, x: spot.x, z: spot.z, rot: spot.rot }] }, id };
 }
@@ -234,7 +239,7 @@ export function loadLayout(storage) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.v !== 1) return emptyLayout();
   const hubIn = data.hub && num(data.hub.x) && num(data.hub.z) ? data.hub : HUB_HOME;
   const hub = clampPos('floor', hubIn, HUB_SIZE);
-  let L = { v: 1, hub: { x: hub.x, z: hub.z }, devices: [] };
+  let L = { v: 1, desk: DESK_V, hub: { x: hub.x, z: hub.z }, devices: [] };
   if (Array.isArray(data.props)) {
     const props = [];
     for (const q of data.props) {
@@ -256,6 +261,9 @@ export function loadLayout(storage) {
     L = { ...L, devices: [...L.devices, { id: d.id, type: d.type, x: pos.x, z: pos.z, rot }] };
     if (d.mount && typeof d.mount === 'object') L = attach(L, d.id, d.mount.to, d.mount.slot); // kept only when still valid
   }
+  // A room laid out on an older, smaller desk: onto this one (migrateDesk)
+  const was = OLD_DESKS[num(data.desk) ? data.desk : 1];
+  if (data.desk !== DESK_V && was) L = migrateDesk(L, was);
   // An edge-kit module saved off the desk and off a car (a room from before the desk, or a mount that no longer holds)
   // goes onto the desk: it has no stand of its own any more. Then the desk's loose modules are laid out afresh, in the
   // room's order, so they all fit (the ones on a car stay there).
@@ -268,6 +276,23 @@ export function loadLayout(storage) {
     L = copy(L, L.devices.map((d) => (ids.has(d.id) ? { ...d, x: at.get(d.id).x, z: at.get(d.id).z } : d)));
   }
   return L;
+}
+
+// A room from an older desk `was` ({ x, z, w, d }) onto DESK: what stood on it (loose floor devices and the cars, and with
+// them what is mounted on the cars) keeps its place relative to the desk, spread to the new desk's size, so its spacing
+// only grows and nothing comes to overlap; a floor device that stood off the old desk but is under the new one moves
+// to a free spot on the floor. Exported for the checks.
+export function migrateDesk(L, was) {
+  const onWas = (p) => Math.abs(p.x - was.x) <= was.w / 2 + 1e-9 && Math.abs(p.z - was.z) <= was.d / 2 + 1e-9;
+  const spread = (p) => ({ x: r4(DESK.x + (p.x - was.x) * (DESK.w / was.w)), z: r4(DESK.z + (p.z - was.z) * (DESK.d / was.d)) });
+  const props = (L.props ?? []).map((q) => (onWas(q) ? { ...q, ...spread(q) } : { ...q }));
+  let out = { ...L, devices: L.devices.map((d) => (!d.mount && mountOf(d.type) === 'floor' && onWas(d) ? { ...d, ...spread(d) } : { ...d })), ...(L.props ? { props } : {}) };
+  for (const d of out.devices) {
+    if (d.mount || mountOf(d.type) !== 'floor' || isKit(d.type) || onWas(d) || !onDesk(d)) continue; // only one newly under the desk
+    const rest = { ...out, devices: out.devices.filter((x) => x.id !== d.id) }, p = freeSpot(rest, 'floor');
+    out = copy(out, out.devices.map((x) => (x.id === d.id ? { ...x, x: p.x, z: p.z } : x)));
+  }
+  return poseMounted({ ...out, desk: DESK_V });
 }
 
 export function saveLayout(storage, layout) {

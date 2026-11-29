@@ -1,6 +1,6 @@
 # The workbench's cover (assets/images/desk_cover.jpg) from the photo of the event's real desk cover
 # (opathon-cover-photo.jpg, 1172 x 1011: navy cloth, the same logo block on each edge, facing out).
-# The desk (js/custom/layout.js DESK, 2.4 x 1.6 m) is wider than the photo, so the photo is not stretched: its height
+# The desk (js/custom/layout.js DESK, 3.2 x 2.0 m) is wider than the photo, so the photo is not stretched: its height
 # becomes the desk's depth, its left and right edge strips go to the desk's left and right edges, its middle strip
 # (the front and back blocks) to the desk's middle, and the rest is the cloth's own flat navy. Every block keeps its
 # size and its distance from its edge; nothing is redrawn.
@@ -11,7 +11,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 SRC = HERE / 'opathon-cover-photo.jpg'
 OUT = HERE.parent.parent / 'assets' / 'images' / 'desk_cover.jpg'
-DESK_W, DESK_D = 2.4, 1.6
+DESK_W, DESK_D = 3.2, 2.0
 NAVY = (36, 42, 104)          # the cloth, as the photo has it everywhere off the blocks
 SIDE = 340                    # the left and right strips: the side blocks end at x 290 and start at 875 (+ margin)
 MID = (440, 732)              # the middle strip: the front and back blocks, x 458..713 (+ margin)

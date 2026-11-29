@@ -40,10 +40,12 @@ import { createCamView, VIEW_W, VIEW_H } from './camview.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-const ORBIT_HINT = coarse ? 'drag · pinch · tap a device' : 'drag to orbit · scroll to zoom · right-drag to pan · tap a device';
+const ORBIT_HINT = coarse ? 'drag · two fingers to move · pinch · tap a device' : 'drag to orbit · right-drag or WASD to move · scroll to zoom';
 const hintFor = (m) => (m === 'build' ? C.hint : m === 'run' ? C.runHint : ORBIT_HINT);
 const NOTICE_MS = 4500;
 const KIT_MIN_DISTANCE = 0.35; // how close the camera may come once it has flown to an edge-kit bench
+export const DESK_VIEW = { up: 1.75, back: 2.65, aspect: 1.0 }; // the desk view: the camera this far above and in front of the desk's middle, m, on a canvas at least `aspect` wide
+export const deskViewScale = (aspect) => Math.min(1.6, Math.max(1, DESK_VIEW.aspect / (aspect || DESK_VIEW.aspect)));
 const THUMB_IDLE_MS = 60000; // build mode closed this long: the pictures' WebGL context goes (it is built again on return)
 // localStorage itself throws in some browsers with site data blocked; the layout store then works in memory only.
 const safeStorage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -131,8 +133,9 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     // Desk view: the workbench (layout.js DESK) from the front and above, close enough to work with its modules. The
     // default after loading the edge-kit preset, and on opening a room with devices on the desk; ⟲ view goes back.
     function deskView() {
-      const T = R.THREE, target = new T.Vector3(DESK.x, DESK.top + 0.05, DESK.z + 0.1);
-      const pos = target.clone().add(new T.Vector3(0, 1.45, 2.25));
+      const T = R.THREE, target = new T.Vector3(DESK.x, DESK.top + 0.05, DESK.z + 0.15);
+      const k = deskViewScale(R.camera.aspect); // a narrow canvas backs off, so the whole 3.2 m desk stays in view
+      const pos = target.clone().add(new T.Vector3(0, DESK_VIEW.up * k, DESK_VIEW.back * k));
       fly = { t0: performance.now(), from: [R.camera.position.clone(), R.controls.target.clone()], to: [pos, target] };
       R.controls.autoRotate = false; R.controls.minDistance = KIT_MIN_DISTANCE; deskMode = true;
     }

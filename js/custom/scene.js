@@ -8,7 +8,11 @@ export const START_HOUR = 16.5;
 // Seen from outside the front-right corner (the front and right walls are cut away), the 8 × 6 m room fits at aspect 1.5;
 // the renderer widens the vertical FOV on narrower canvases (fitAspect). Looking down at the floor's middle, so the room
 // sits mid-frame on the near-square desktop canvas instead of under a band of sky (browser check, Task 8).
-export const CAMERA = { position: [6.8, 4.7, 6.0], target: [-0.4, 0.25, -0.6], fov: 42, fitAspect: 1.5, azimuth: [0.62, 1.0], minDistance: 2, maxDistance: 12 };
+// Free movement (js/engine/renderer.js): the point of view pans anywhere over the room's floor and up to 2.4 m (right-drag,
+// Shift+drag, two fingers, W A S D / arrows), the wheel zooms toward the cursor down to 0.6 m, and the camera stays above
+// the floor and near the room (the cut-away corner view starts outside its two open walls).
+const FREE = { minDistance: 0.6, walk: true, zoomToCursor: true, panBounds: { x: [-3.8, 3.8], y: [0, 2.4], z: [-2.8, 2.8] }, cameraBounds: { x: [-9, 11], y: [0.15, 10], z: [-8, 11] } };
+export const CAMERA = { position: [6.8, 4.7, 6.0], target: [-0.4, 0.25, -0.6], fov: 42, fitAspect: 1.5, azimuth: [0.62, 1.0], maxDistance: 12, ...FREE };
 // Portrait phones (the room is taller than wide): the same corner, but looking down more steeply and from closer in, so
 // the floor fills the tall canvas instead of sitting in a band between sky and lawn (browser check, Task 16). Chosen once, when the page loads.
 export const CAMERA_PHONE = { ...CAMERA, position: [5.2, 7.6, 4.5], target: [-0.3, 0, -0.5], fitAspect: 1.45, maxDistance: 12 };

@@ -21,6 +21,9 @@ import { createRoom3d } from '../js/custom/room3d.js';
 import { DESK } from '../js/custom/layout.js';
 import { CHASSIS } from '../js/custom/assembly.js';
 import { chassisModel } from '../js/custom/devices/chassis.js';
+import { FX } from '../js/custom/devices/kit.js';
+
+FX.on = false; // the files hold the devices, not the page's effects (sound rings, beams, halos, tags: kit.js fxOnly)
 
 const logEl = document.getElementById('log');
 const log = (s) => { logEl.textContent += `\n${s}`; };

@@ -28,8 +28,13 @@
 // Panning (right-drag, two fingers, arrow keys) moves the target and the camera together, and the target stays within
 //   camOpts.panBounds = { x: [min, max], y: [min, max], z: [min, max] }
 // (by default 2.5 m either side of the home target, and from 0.3 m up to 1.5 m above it), so no pan takes the view under
-// the floor or off into empty space.
+// the floor or off into empty space. A scene can ask for more (the custom room's camera, js/custom/scene.js, does):
+//   camOpts.walk          W A S D / arrow keys (with the room focused) move the point of view over the floor, the way
+//                         the camera faces (Q / E, PageDown / PageUp: down and up), instead of the arrows' screen pan
+//   camOpts.zoomToCursor  the wheel zooms toward the point under the cursor
+//   camOpts.cameraBounds  { x, y, z: [min, max] }: where the camera itself may be (above the floor, near the room)
 import './compat.js';
+import { walkApply } from './walk.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -73,7 +78,8 @@ export function createRenderer(canvas, { quality = detectQuality(), camera: camO
   controls.enablePan = true; controls.panSpeed = 0.8; controls.screenSpacePanning = true; controls.zoomSpeed = 0.9;
   // Arrow keys pan the room only while the room has focus (click it first), never while typing in the chat.
   canvas.tabIndex = 0; canvas.setAttribute('aria-label', '3D view of the room. Drag to orbit; with the room focused, arrow keys pan.');
-  controls.listenToKeyEvents(canvas); controls.keyPanSpeed = 12;
+  if (!camOpts.walk) { controls.listenToKeyEvents(canvas); controls.keyPanSpeed = 12; }
+  controls.zoomToCursor = !!camOpts.zoomToCursor;
   // Free orbit: walls are single-sided so any angle looks into the room (dollhouse cut-away). Auto-sway stays in a pleasant arc.
   const [azMin, azMax] = camOpts.azimuth ?? [-0.35, 1.3]; controls.update();
   const home = { pos: camera.position.clone(), target: controls.target.clone() };
@@ -83,7 +89,20 @@ export function createRenderer(canvas, { quality = detectQuality(), camera: camO
   const PB = camOpts.panBounds ?? { x: [home.target.x - 2.5, home.target.x + 2.5], y: [0.3, home.target.y + 1.5], z: [home.target.z - 2.5, home.target.z + 2.5] };
   const _was = new THREE.Vector3(), _pan = new THREE.Vector3(), orbitUpdate = controls.update.bind(controls);
   const lim = (v, was, [lo, hi]) => (v < lo && v < was ? Math.min(was, lo) : v > hi && v > was ? Math.max(was, hi) : v);
-  controls.update = (...a) => { const T = controls.target; _was.copy(T); const moved = orbitUpdate(...a); _pan.copy(T); T.set(lim(T.x, _was.x, PB.x), lim(T.y, _was.y, PB.y), lim(T.z, _was.z, PB.z)); camera.position.add(_pan.subVectors(T, _pan)); return moved; };
+  const CB = camOpts.cameraBounds ?? null, clampTo = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+  controls.update = (...a) => {
+    const T = controls.target; _was.copy(T); const moved = orbitUpdate(...a); _pan.copy(T); T.set(lim(T.x, _was.x, PB.x), lim(T.y, _was.y, PB.y), lim(T.z, _was.z, PB.z)); camera.position.add(_pan.subVectors(T, _pan));
+    if (CB) { const C = camera.position; C.set(clampTo(C.x, CB.x), clampTo(C.y, CB.y), clampTo(C.z, CB.z)); camera.lookAt(T); }
+    return moved;
+  };
+  // Walking (camOpts.walk): a key moves the target and the camera together over the floor, a step a fraction of the
+  // camera's distance (a near view steps finely), and the bounds above apply.
+  function walk(code) {
+    if (!walkApply(camera.position, controls.target, code, PB, _pan)) return false; // the pan bounds hold for a step too
+    controls.autoRotate = false; controls.update();
+    return true;
+  }
+  if (camOpts.walk) canvas.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey && walk(e.code)) e.preventDefault(); });
   // Taking focus from a tap or drag (arrow keys pan the room; on phones it takes focus from the chat box) shows no ring:
   // that is for keyboard focus (Tab).
   canvas.addEventListener('pointerdown', () => { controls.autoRotate = false; canvas.focus({ preventScroll: true, focusVisible: false }); }, { passive: true });
@@ -434,7 +453,7 @@ export function createRenderer(canvas, { quality = detectQuality(), camera: camO
   }
 
   return {
-    THREE, renderer, scene, camera, controls, lights: { hemi, sun, fill, bounce }, composer, gtao, bloom, addContactShadows, useSky, useHDRBackground, get contact() { return contact; }, get sky() { return sky; },
+    THREE, renderer, scene, camera, controls, walk, lights: { hemi, sun, fill, bounce }, composer, gtao, bloom, addContactShadows, useSky, useHDRBackground, get contact() { return contact; }, get sky() { return sky; },
     addPickable, removePickable, onPick: (fn) => pickHandlers.push(fn), onFrame: (fn) => frameFns.push(fn), ping, unping, anchorOf, resetView,
     clearMarkers() { for (const m of markers) dropMarker(m); markers.length = 0; },
     daylight, setQuality, resize, pruneTwins, get twinCount() { return twins.length; }, get quality() { return currentQuality; },
