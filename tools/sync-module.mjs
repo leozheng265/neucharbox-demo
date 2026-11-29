@@ -23,7 +23,7 @@ export const MODULE_LINE = "export const LIVE_CONFIG = { apiBase: new URL('../..
 
 const walk = (dir) => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 const rel = (base, p) => relative(base, p).split(sep).join('/');
-const files = PARTS.flatMap((p) => { const full = join(root, p); return statSync(full).isDirectory() ? walk(full) : [full]; }).map((p) => rel(root, p)).sort();
+const files = PARTS.flatMap((p) => { const full = join(root, p); return statSync(full).isDirectory() ? walk(full) : [full]; }).map((p) => rel(root, p)).filter((p) => !p.startsWith('vendor/three/addons/exporters/')).sort(); // the exporter is tools/export-glb's, not the site's
 
 function content(name) {
   const buf = readFileSync(join(root, name));

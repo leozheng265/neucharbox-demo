@@ -360,6 +360,15 @@ export async function customChecks({ report, guardHits }) {
     const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
     ok(mount.includes("immediate: (d, a) => !!d.type?.startsWith('kit_') && switchAction(a)") && mount.includes('tools.state(store.state)'), 'mount.js: kit switches run at once and follow the state');
   }));
+  await check('edge kit · the glTF export tool: three r186\'s own exporter, every kit type, the bench left out, kept out of the site', async ({ ok }) => {
+    const { readFileSync } = await import('node:fs'), read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+    const exp = read('vendor/three/addons/exporters/GLTFExporter.js'), core = read('vendor/three/three.core.js'), tool = read('tools/export-glb.js'), sync = read('tools/sync-module.mjs');
+    ok(/class GLTFExporter/.test(exp) && /REVISION = '186'/.test(core), 'GLTFExporter vendored beside three r186');
+    ok(tool.includes('for (const type of EDGE_KIT_TYPES)') && tool.includes("['bench_top', 'bench_frame']") && tool.includes('extrasFor(') && tool.includes('loader.parseAsync'), 'all 15 types, no bench, extras, read back');
+    ok(sync.includes("!p.startsWith('vendor/three/addons/exporters/')"), 'the exporter is not copied into the module\'s LiveDemo');
+    const bench = read('js/custom/devices/edgebench.js');
+    ok(bench.includes("top.name = 'bench_top'; frame.name = 'bench_frame'") && bench.includes("board.name = 'breadboard'"), 'the bench parts are named');
+  });
   await check('edge kit · the AI camera\'s picture is drawn from its own eye, facing where it faces', need(ui, r3)(async ({ eq, ok }) => {
     const cv = await import('../js/custom/camview.js'), [pre] = kitMods;
     const { THREE, room } = await room3dOn();

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edge kit · glTF export</title>
+<!-- Exports the edge kit's 15 device models and its preset room as binary glTF (.glb). Run headless by
+     tools/export-glb.mjs, which serves this repo, saves what the page posts back and stops; opened by hand
+     (any static server at the repo root) it offers each file as a download. Not part of the site. -->
+<script type="importmap">
+{ "imports": {
+  "three": "../vendor/three/three.module.js",
+  "three/addons/": "../vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+<pre id="log">exporting…</pre>
+<script type="module" src="export-glb.js"></script>
+</body>
+</html>
