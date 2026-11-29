@@ -3,7 +3,7 @@
 // reads from the room camera. Modules plug into the breadboard on their pin headers; jumper wires run to its rails or
 // off the bench's back edge (toward the box). Every module's power LED is its status LED.
 // Static parts are merged per material (one draw call each); only what moves or lights up stays its own mesh.
-import { HEX, num, statusLed, mergeMeshes, canvasTex, screenTex, glowMap, pointLight, ease, stepper } from './kit.js';
+import { HEX, num, statusLed, mergeMeshes, canvasTex, screenTex, glowMap, pointLight, ease, stepper, FX, fxOnly, textTag } from './kit.js';
 import { bench, KIT_SCALE as S, BENCH_TOP as BT, BOARD_TOP as B } from './edgebench.js';
 
 const T = 0.0016 * S;        // PCB thickness
@@ -101,11 +101,12 @@ function soundRings(THREE, parent, at, { hex = 0x1FA9C9, from = 0.04, to = 0.24,
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: hex, transparent: true, depthWrite: false, opacity: 0 }));
     s.position.set(...at); s.visible = false; s.userData.noAO = true; s.raycast = () => {}; parent.add(s); return s;
   });
+  for (const r of rings) { fxOnly(r); r.name = 'sound_ring'; }
   let phase = 0, last = null;
   return (level, t, rate = 1) => {
     const dt = last == null ? 0 : Math.min(0.2, Math.max(0, t - last)); last = t; phase += dt * rate;
     rings.forEach((r, i) => {
-      r.visible = level > 0.01; if (!r.visible) return;
+      r.visible = FX.on && level > 0.01; if (!r.visible) return;
       const p = (phase + i / n) % 1; r.scale.setScalar(from + (to - from) * p); r.material.opacity = (1 - p) * 0.85 * Math.min(1, level);
     });
   };
@@ -143,6 +144,11 @@ function wrap(text, cols, rows) {
 }
 
 const LED_HEX = { red: 0xFF2A1A, green: 0x2AFF55, blue: 0x2E6BFF, yellow: 0xFFD21E, white: 0xFFFFFF };
+// The pump's cups: seconds of pumping to fill the right one; seconds off before they settle back for the next run.
+export const PUMP_FILL_S = 30, PUMP_REST_S = 12;
+// The stepper's pointer follows its angle at most this fast (°/s), and at least STEP_MIN_DPS: a jump in the state (the
+// box sets the angle at once) still turns it, a tween in the page's store is followed without lag.
+export const STEP_MIN_DPS = 120;
 const deg360 = (v) => ((Math.round(num(v)) % 360) + 360) % 360;
 
 export default {
@@ -159,13 +165,17 @@ export default {
       const mt = makeMats(THREE), K = shop(THREE, mt), bn = bench(THREE, P, M, { bd: 0 });
       const water = new THREE.MeshPhysicalMaterial({ color: 0x7CC3E6, roughness: 0.05, transparent: true, opacity: 0.38, depthWrite: false });
       // the two cups (open, clear) and their water
-      const cupL = { x: -0.115, z: -0.04, rb: 0.07, rt: 0.085, h: 0.15, w: 0.1 }, cupR = { x: 0.12, z: -0.04, rb: 0.055, rt: 0.065, h: 0.12, w: 0.06 };
+      const cupL = { x: -0.115, z: -0.04, rb: 0.07, rt: 0.085, h: 0.15, min: 0.066, max: 0.1 }, cupR = { x: 0.12, z: -0.04, rb: 0.055, rt: 0.065, h: 0.12, min: 0.06, max: 0.104 };
+      // each cup's water is its own mesh, drawn to the cup's fullest level and scaled to the level it is at: the pump
+      // moves water from the left cup to the right one while it runs (fill, below)
+      const rAt = (c, y) => c.rb + ((c.rt - c.rb) * y) / c.h - 0.002;
       for (const c of [cupL, cupR]) {
         K.put(K.mesh(new THREE.CylinderGeometry(c.rt, c.rb, c.h, 28, 1, true), mt.clear, c.x, BT + c.h / 2, c.z));
-        const rw = c.rb + ((c.rt - c.rb) * c.w) / c.h - 0.002;
-        K.put(K.mesh(new THREE.CylinderGeometry(rw, c.rb - 0.002, c.w, 28), water, c.x, BT + 0.002 + c.w / 2, c.z));
+        const geo = new THREE.CylinderGeometry(rAt(c, c.max), c.rb - 0.002, c.max, 28); geo.translate(0, c.max / 2, 0);
+        c.mesh = K.mesh(geo, water, c.x, BT + 0.002, c.z); c.mesh.castShadow = false; c.mesh.name = c === cupL ? 'pump_water_left' : 'pump_water_right';
         const rim = K.mesh(new THREE.TorusGeometry(c.rt, 0.0018, 4, 28), mt.clear, c.x, BT + c.h, c.z); rim.rotation.x = Math.PI / 2; K.put(rim);
       }
+      const level = (c, y) => { c.mesh.scale.y = y / c.max; c.mesh.scale.x = c.mesh.scale.z = (rAt(c, y) + c.rb) / (rAt(c, c.max) + c.rb); };
       // the pump lying on the cup's floor: black body, white inlet cap with slots, white outlet nozzle pointing up
       const py = BT + 0.003 + 0.024, black = mt.of(0x1E1F22, 0.45), white = mt.of(0xF1F1EC, 0.5);
       const body = K.cyl(0.024, 0.024, 0.07, black, cupL.x - 0.005, py, cupL.z, 24); body.rotation.z = Math.PI / 2;
@@ -176,21 +186,27 @@ export default {
       // the silicone tube, from the nozzle over both rims into the right cup; a water core inside it while on
       const pts = [[cupL.x + 0.03, py + 0.05, cupL.z], [cupL.x + 0.03, BT + 0.12, cupL.z], [cupL.x + 0.05, BT + 0.205, cupL.z], [0.0, BT + 0.235, cupL.z], [0.075, BT + 0.205, cupL.z], [0.104, BT + 0.172, cupL.z], [0.113, BT + 0.13, cupL.z], [0.115, BT + 0.095, cupL.z]].map((p) => new THREE.Vector3(...p));
       const curve = new THREE.CatmullRomCurve3(pts);
-      const tube = K.mesh(new THREE.TubeGeometry(curve, 40, 0.0075, 8), new THREE.MeshPhysicalMaterial({ color: 0xEFF6F8, roughness: 0.25, transparent: true, opacity: 0.4, depthWrite: false }));
+      const tube = K.mesh(new THREE.TubeGeometry(curve, 40, 0.0075, 8), new THREE.MeshPhysicalMaterial({ color: 0xEFF6F8, roughness: 0.25, transparent: true, opacity: 0.28, depthWrite: false }));
       const streak = (vertical) => canvasTex(THREE, (g, w, h) => {
         g.fillStyle = '#5FB2E2'; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(235,250,255,.85)';
         for (let i = 0; i < 6; i++) { const a = (i * 37) % 64, b = (i * 23) % 64; if (vertical) g.fillRect(b, a, 4, 14); else g.fillRect(a, b, 14, 4); }
       });
       const flowTex = streak(false); flowTex.repeat.set(14, 1);
-      const core = K.mesh(new THREE.TubeGeometry(curve, 40, 0.0052, 6), new THREE.MeshStandardMaterial({ map: flowTex, emissive: 0x2A6A90, emissiveIntensity: 0.25, roughness: 0.1, transparent: true, opacity: 0.85 }));
-      const end0 = pts[pts.length - 1], fall = end0.y - (BT + 0.002 + cupR.w);
+      const core = K.mesh(new THREE.TubeGeometry(curve, 40, 0.0052, 6), new THREE.MeshStandardMaterial({ map: flowTex, emissive: 0x2A7AB0, emissiveIntensity: 0.55, roughness: 0.1, transparent: true, opacity: 0.85 }));
+      const end0 = pts[pts.length - 1], fall = end0.y - (BT + 0.002 + cupR.min);
       const streamTex = streak(true); streamTex.repeat.set(1, 3);
-      const stream = K.mesh(new THREE.CylinderGeometry(0.0034, 0.0042, fall, 8, 1, true), new THREE.MeshStandardMaterial({ map: streamTex, emissive: 0x2A6A90, emissiveIntensity: 0.25, roughness: 0.1, transparent: true, opacity: 0.8 }), end0.x, end0.y - fall / 2, end0.z);
+      const stream = K.mesh(new THREE.CylinderGeometry(0.0034, 0.0042, fall, 8, 1, true), new THREE.MeshStandardMaterial({ map: streamTex, emissive: 0x2A7AB0, emissiveIntensity: 0.55, roughness: 0.1, transparent: true, opacity: 0.8 }), end0.x, end0.y - fall / 2, end0.z);
       // ripples on the right cup's water: thin rings that spread and fade
       const ripples = Array.from({ length: 3 }, () => {
-        const r = K.mesh(new THREE.RingGeometry(0.045, 0.056, 28), new THREE.MeshBasicMaterial({ color: 0xF4FBFF, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }), end0.x, BT + 0.0025 + cupR.w, end0.z);
+        const r = K.mesh(new THREE.RingGeometry(0.045, 0.056, 28), new THREE.MeshBasicMaterial({ color: 0xF4FBFF, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }), end0.x, BT + 0.0025 + cupR.min, end0.z);
         r.rotation.x = -Math.PI / 2; r.visible = false; return r;
       });
+      // effects: drops falling through the stream, bubbles rising from the pump's inlet (one geometry, two materials)
+      const dropGeo = new THREE.SphereGeometry(0.0042, 8, 6), dropMat = new THREE.MeshBasicMaterial({ color: 0xDDF3FF, transparent: true, opacity: 0.85, depthWrite: false });
+      const bubMat = new THREE.MeshBasicMaterial({ color: 0xF4FBFF, transparent: true, opacity: 0.55, depthWrite: false });
+      const drops = Array.from({ length: 8 }, () => fxOnly(new THREE.Mesh(dropGeo, dropMat)));
+      const bubbles = Array.from({ length: 5 }, (_, i) => { const b = fxOnly(new THREE.Mesh(dropGeo, bubMat)); b.scale.setScalar(0.55 + (i % 3) * 0.2); return b; });
+      for (const m of [...drops, ...bubbles]) m.visible = false;
       // the relay module in front: blue relay, screw terminal (NO COM NC), 3-pin header with jumper ends, two LEDs
       const rx = 0.0, rz = 0.12, ry = BT + 0.003;
       K.board(0.15, 0.078, rx, ry, rz, 0x1F5FAF, ({ text, hole }) => {
@@ -213,18 +229,29 @@ export default {
       // wires: the pump's red/black pair over the cup rim to the terminal; the relay's three jumpers to the box
       for (const [hex, dz] of [[WIRE.red, -0.004], [WIRE.black, 0.004]]) K.wire([[cupL.x - 0.046, py + 0.004, cupL.z + dz], [cupL.x - 0.05, BT + 0.08, cupL.z + 0.03 + dz], [cupL.x - 0.03, BT + 0.162, cupL.z + 0.085 + dz], [cupL.x - 0.018, BT + 0.13, cupL.z + 0.112 + dz], [-0.1, BT + 0.02, rz - 0.01 + dz], [-0.085, top + 0.012, rz + dz * 2.5], [rx - 0.074, top + 0.012, rz + dz * 2.5]], hex);
       [WIRE.red, WIRE.black, WIRE.yellow].forEach((hex, i) => { const z = rz + (i - 1) * PITCH; K.wire([[rx + 0.068, top + PITCH + 0.032, z], [rx + 0.07, top + 0.06, z], [0.12, BT + 0.05, z - 0.04], [0.19 + i * 0.008, BT + 0.006, -0.1], ...offBack(0.19 + i * 0.008)], hex); });
-      const root = P.group(...bn.parts, ...keepClear(K.done()), tube, core, stream, ...ripples, lab, inLed);
+      const root = P.group(...bn.parts, ...keepClear(K.done()), cupL.mesh, cupR.mesh, tube, core, stream, ...ripples, ...drops, ...bubbles, lab, inLed);
       for (const m of [tube, core, stream]) m.castShadow = false;
       const led = statusLed(THREE, root, { at: [rx + 0.032, top + 0.0015, rz - 0.03], r: 0.003 });
-      const dt = stepper(); let flow = 0;
+      // fill: 0 (as built) to 1 (the right cup full, the left one down near its pump) after PUMP_FILL_S s of pumping. Off,
+      // the water stays where it is; after PUMP_REST_S s off it settles back in a few seconds, so the next run fills again.
+      const dt = stepper(), fall0 = fall; let flow = 0, fill = 0, offFor = 0;
       return {
         root,
+        get fill() { return fill; },
         update(s, t) {
           const d = dt(t), on = !!s.on && s.status !== 'offline';
           flow = ease(flow, on ? 1 : 0, d, 3);
+          if (on) { fill = Math.min(1, fill + d / PUMP_FILL_S); offFor = 0; } else if ((offFor += d) > PUMP_REST_S) fill = Math.max(0, fill - d / 4);
+          const yR = cupR.min + (cupR.max - cupR.min) * fill, yL = cupL.max - (cupL.max - cupL.min) * fill;
+          level(cupR, yR); level(cupL, yL);
+          const surf = BT + 0.002 + yR, fallNow = Math.max(0.005, end0.y - surf);
+          stream.scale.y = fallNow / fall0; stream.position.y = end0.y - fallNow / 2;
           core.visible = stream.visible = flow > 0.02; core.material.opacity = 0.85 * flow; stream.material.opacity = 0.8 * flow;
           flowTex.offset.x -= d * 2.2 * flow; streamTex.offset.y += d * 2.5 * flow;
-          ripples.forEach((r, i) => { r.visible = flow > 0.05; if (!r.visible) return; const p = (t * 0.9 + i / 3) % 1; r.scale.setScalar(0.1 + p * 0.9); r.material.opacity = (1 - p) * 0.7 * flow; });
+          ripples.forEach((r, i) => { r.position.y = surf + 0.0005; r.visible = flow > 0.05; if (!r.visible) return; const p = (t * 0.9 + i / 3) % 1; r.scale.setScalar(0.1 + p * 0.9); r.material.opacity = (1 - p) * 0.7 * flow; });
+          const fx = FX.on && flow > 0.05, bTop = BT + 0.002 + yL - 0.004, b0 = py - 0.006;
+          drops.forEach((m, i) => { m.visible = fx; if (fx) m.position.set(end0.x + Math.sin(i * 2.3 + t * 9) * 0.0016, end0.y - ((t * 1.7 + i / drops.length) % 1) * fallNow, end0.z + Math.cos(i * 1.7 + t * 7) * 0.0016); });
+          bubbles.forEach((m, i) => { m.visible = fx; if (fx) m.position.set(cupL.x + 0.041 + Math.sin(t * 3 + i) * 0.006, b0 + ((t * 0.55 + i / bubbles.length) % 1) * (bTop - b0), cupL.z + Math.cos(t * 2.4 + i * 1.3) * 0.008); });
           inLed.material.emissiveIntensity = on ? 2.2 : 0;
           led.set(s, t, 0xFF3A2A, 1.6); // a relay module's power LED is red
         },
@@ -256,21 +283,31 @@ export default {
       const dome = K.lathe(prof, 24, domeMat, 0, top + 0.006, lz);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(THREE), color: 0xFF2A1A, transparent: true, depthWrite: false, opacity: 0 }));
       glow.position.set(0, top + 0.03, lz); glow.scale.setScalar(0.14); glow.visible = false; glow.userData.noAO = true; glow.raycast = () => {};
+      // effects: a wide soft halo round the lit dome (the room's bloom catches the dome itself) and the pool of its
+      // colour on the desk under it, additive, so the colour reads even when the room's light budget leaves the LED's
+      // point light dark
+      const halo = fxOnly(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(THREE), color: 0xFF2A1A, transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending })));
+      halo.position.set(0, top + 0.028, lz); halo.scale.setScalar(0.3); halo.visible = false; halo.name = 'led_halo';
+      const pool = fxOnly(new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.44), new THREE.MeshBasicMaterial({ map: glowMap(THREE), color: 0xFF2A1A, transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending })));
+      pool.rotation.x = -Math.PI / 2; pool.position.set(0, BT + 0.0015, lz + 0.02); pool.visible = false; pool.name = 'led_pool';
       wire3(K, xs, 0.03);
-      const root = P.group(...bn.parts, ...K.done(), dome, glow);
-      const light = pointLight(THREE, root, [0, top + 0.03, lz], { hex: 0xFF2A1A, distance: 2.2, decay: 1.8 });
+      const root = P.group(...bn.parts, ...K.done(), dome, glow, halo, pool);
+      // a 10 mm LED is a small light: it tints the bench round it, not the room (at kit scale a metre across)
+      const light = pointLight(THREE, root, [0, top + 0.03, lz], { hex: 0xFF2A1A, distance: 0.9, decay: 1.8 });
       const led = statusLed(THREE, root, { at: [-0.029, top + 0.0015, 0.004], r: 0.0028 });
       const base = new THREE.Color(), tint = new THREE.Color(); let shown = '';
       return {
         root,
         update(s, t) {
-          const on = !!s.on && s.status !== 'offline', col = LED_HEX[s.color] ? s.color : 'red', key = `${on}/${col}`;
+          const on = !!s.on && s.status !== 'offline', col = LED_HEX[s.color] ? s.color : 'red', key = `${on}/${col}/${FX.on}`;
           if (key !== shown) {
             shown = key; const hex = LED_HEX[col];
             tint.setHex(hex); base.setHex(0xF2F0EC).lerp(tint, on ? 0.75 : 0.18); // off: milky with a hint of its colour
             domeMat.color.copy(base); domeMat.emissive.setHex(hex); domeMat.emissiveIntensity = on ? 2.4 : 0; domeMat.opacity = on ? 0.95 : 0.78;
             glow.visible = on; glow.material.color.setHex(hex); glow.material.opacity = on ? 0.85 : 0;
-            light.color.setHex(hex); light.intensity = on ? 0.9 : 0;
+            light.color.setHex(hex); light.intensity = on ? 0.35 : 0;
+            halo.visible = pool.visible = on && FX.on; halo.material.color.setHex(hex); pool.material.color.setHex(hex);
+            const pale = col === 'white' || col === 'yellow'; halo.material.opacity = pale ? 0.07 : 0.12; pool.material.opacity = pale ? 0.1 : 0.2;
           }
           led.set(s, t);
         },
@@ -426,14 +463,20 @@ export default {
       const root = P.group(...bn.parts, ...K.done(), card, pointer, chipText, ...phaseLeds);
       const led = statusLed(THREE, root, { at: [bx - 0.04, top + 0.0015, 0.044], r: 0.003 });
       const HALF = [[0], [0, 1], [1], [1, 2], [2], [2, 3], [3], [3, 0]];
-      let phase = 0, lastA = null, lastT = null, dir = 1, lit = '';
+      // shown: the pointer's angle, following the state's (unwrapped: a 720° turn goes round twice) at most
+      // max(STEP_MIN_DPS, 1.5 × the gap) °/s; the phase LEDs chase while it turns or the state says moving
+      let phase = 0, shownA = null, lastT = null, dir = 1, lit = '';
       return {
         root,
+        get shownAngle() { return shownA; },
         update(s, t) {
           const a = num(s.angle), dt = lastT == null ? 0 : Math.min(0.2, Math.max(0, t - lastT)); lastT = t;
-          pointer.rotation.z = -((((a % 360) + 360) % 360) * Math.PI) / 180;
-          if (lastA != null && a !== lastA) dir = a > lastA ? 1 : -1; lastA = a;
-          const run = !!s.moving && s.status !== 'offline' && s.status !== 'fault';
+          if (shownA == null) shownA = a; // as built: at its angle, no turn
+          const gap = a - shownA, v = Math.max(STEP_MIN_DPS, Math.abs(gap) * 1.5) * dt;
+          shownA = Math.abs(gap) <= v ? a : shownA + Math.sign(gap) * v;
+          if (Math.abs(gap) > 0.01) dir = gap > 0 ? 1 : -1;
+          pointer.rotation.z = -(shownA * Math.PI) / 180;
+          const run = (!!s.moving || Math.abs(gap) > 0.5) && s.status !== 'offline' && s.status !== 'fault';
           if (run) phase += dt * (4 + num(s.rpm) * 0.8) * dir;
           const on = run ? HALF[((Math.floor(phase) % 8) + 8) % 8] : [], key = on.join();
           if (key !== lit) { lit = key; phaseLeds.forEach((l, i) => { l.material.emissiveIntensity = on.includes(i) ? 2.6 : 0; }); }

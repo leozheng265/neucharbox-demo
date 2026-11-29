@@ -288,7 +288,8 @@ export async function customChecks({ report, guardHits }) {
   const outside = (THREE, obj) => {
     obj.updateWorldMatrix(true, true);
     const b = new THREE.Box3(), mb = new THREE.Box3();
-    obj.traverse((m) => { if (!m.isMesh || m.userData.isShell || m.userData.proxy) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
+    // effects (kit.js fxOnly: the ultrasonic's beam, the camera's view cone) reach out by design: not the device's size
+    obj.traverse((m) => { if (!m.isMesh || m.userData.isShell || m.userData.proxy || m.userData.fx) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
     if (b.isEmpty()) return 'no meshes';
     const f = (v) => v.toFixed(3);
     return b.min.y >= -ROOM_EPS && b.max.y <= 2.8 + ROOM_EPS && b.min.x >= -4 - ROOM_EPS && b.max.x <= 4 + ROOM_EPS && b.min.z >= -3 - ROOM_EPS && b.max.z <= 3 + ROOM_EPS
@@ -342,6 +343,72 @@ export async function customChecks({ report, guardHits }) {
     const wall = meas.measureScene({ THREE, scene: R.scene, layout: alone, objectFor: room.objectFor, hubObject: room.hubObject })[0];
     ok(wall.value > 5 && wall.value <= 60, `facing the front wall from 40 cm: ${wall.value} cm`);
     eq(meas.needsScene(L), true, 'the kit room needs measuring');
+  }));
+  await check('edge kit · effects follow the devices\' state (pump, LED, stepper, sound, ultrasonic, camera, sensor tags, ✦ off)', need(ui, r3)(async ({ eq, ok }) => {
+    const [pre, , meas] = kitMods; if (meas.err) throw meas.err;
+    const { FX } = await import('../js/custom/devices/kit.js'), out = await import('../js/custom/devices/edgekit-out.js'), fxm = await import('../js/custom/effects.js');
+    const { THREE, R, room } = await room3dOn(), L = pre.edgeKitLayout(); room.sync(L); FX.on = true;
+    const state = { env: { hour: 14 } }; for (const d of L.devices) state[d.id] = { ...cat.typeOf(d.type).initial, status: 'online' };
+    let t = 0; const run = (secs) => { for (let f = 0; f < Math.round(secs * 30); f++) room.update(state, (t += 1 / 30)); };
+    const set = (id, patch) => { state[id] = { ...state[id], ...patch }; };
+    const named = (id, name) => { const out = []; room.objectFor(id).traverse((x) => { if (x.name === name) out.push(x); }); return out; };
+    const shown = (m) => { for (let p = m; p; p = p.parent) if (!p.visible) return false; return true; };
+    run(0.5);
+    // the pump: water runs and the right cup fills while on; off, it stays
+    const pump = room.modelOf('kit_pump'); eq(pump.fill, 0, 'pump: the cups as built');
+    const right = () => named('kit_pump', 'pump_water_right')[0].scale.y;
+    const r0 = right(); set('kit_pump', { on: true }); run(10);
+    ok(Math.abs(pump.fill - 10 / out.PUMP_FILL_S) < 0.02, `pump: 10 s on fills a third (${pump.fill.toFixed(3)})`);
+    ok(right() > r0 + 0.05, 'pump: the right cup\'s water is higher');
+    const f1 = pump.fill; set('kit_pump', { on: false }); run(out.PUMP_REST_S - 2); eq(+pump.fill.toFixed(4), +f1.toFixed(4), 'pump off: the water stays where it is');
+    // the LED: its light, halo and pool in its colour; off, dark
+    const light = () => { let L0 = null; room.objectFor('kit_led').traverse((x) => { if (x.isPointLight) L0 = x; }); return L0; };
+    set('kit_led', { on: true, color: 'blue' }); run(0.2);
+    ok(light().intensity > 0 && light().color.getHex() === 0x2E6BFF, 'LED on blue: a blue point light');
+    ok(named('kit_led', 'led_halo')[0].visible && named('kit_led', 'led_pool')[0].visible, 'LED on: halo and pool show');
+    set('kit_led', { on: false }); run(0.2); ok(light().intensity === 0 && !named('kit_led', 'led_halo')[0].visible, 'LED off: dark');
+    // the stepper: a jump in the state (as from a box) turns the pointer, it does not snap
+    const st = room.modelOf('kit_stepper'); set('kit_stepper', { angle: 90 }); run(1 / 30);
+    ok(st.shownAngle > 0 && st.shownAngle < 90, `stepper: one frame after the jump to 90° the pointer is on its way (${st.shownAngle.toFixed(1)}°)`);
+    run(2); eq(st.shownAngle, 90, 'stepper: there after 2 s');
+    set('kit_stepper', { angle: 90 + 720 }); run(1); ok(st.shownAngle > 90 && st.shownAngle < 810, 'stepper: two whole turns take time');
+    run(8); eq(st.shownAngle, 810, '... and end at 810° (two turns, not none)');
+    // sound: rings while the buzzer buzzes and the speaker plays
+    const rings = (id) => named(id, 'sound_ring').some((m) => m.visible);
+    set('kit_buzzer', { on: true }); set('kit_speaker', { playing: true, volume: 60 }); run(0.3);
+    ok(rings('kit_buzzer') && rings('kit_speaker'), 'buzzer on, speaker playing: sound rings');
+    set('kit_buzzer', { on: false }); set('kit_speaker', { playing: false }); run(0.3); ok(!rings('kit_buzzer') && !rings('kit_speaker'), 'quiet: no rings');
+    // the ultrasonic: a beam as long as its distance, the hit point marked; no echo, no mark; offline, nothing
+    const beam = () => named('kit_ultrasonic', 'ultrasonic_beam')[0], hitM = () => named('kit_ultrasonic', 'ultrasonic_hit')[0];
+    set('kit_ultrasonic', { distance_cm: 62 }); run(0.2);
+    ok(shown(beam()) && Math.abs(beam().scale.z - 0.62) < 1e-6 && hitM().visible, `ultrasonic 62 cm: a 0.62 m beam, the hit marked (${beam().scale.z})`);
+    set('kit_ultrasonic', { distance_cm: 400 }); run(0.2); ok(beam().visible && !hitM().visible, 'ultrasonic 4 m (nothing): no hit mark');
+    set('kit_ultrasonic', { status: 'offline' }); run(0.2); ok(!beam().visible, 'ultrasonic offline: no beam');
+    set('kit_ultrasonic', { status: 'online', distance_cm: 62 }); run(0.2);
+    // the effects stay out of what the page measures and what the camera's picture shows
+    const m1 = meas.measureScene({ THREE, scene: R.scene, layout: L, objectFor: room.objectFor, hubObject: room.hubObject });
+    ok(beam().layers.mask === 2 && named('kit_camera', 'camera_view')[0].layers.mask === 2, 'effects are on layer 1 only (the AI camera\'s picture draws layer 0)');
+    // the camera: a box over each listed device in its view, none for 'none'
+    const seen = m1.find((m) => m.field === 'objects').value; set('kit_camera', { objects: seen }); run(0.7);
+    const boxed = room.effects.boxesOf('kit_camera'), names = seen.split(', ');
+    ok(boxed.length > 0 && boxed.every((id) => names.includes(meas.labelOf(L.devices.find((d) => d.id === id)?.type ?? 'hub'))), `camera "${seen}": boxes over ${boxed.join(', ')}`);
+    ok(named('kit_camera', 'camera_view')[0].visible, 'camera: its view cone shows');
+    set('kit_camera', { objects: 'none' }); run(0.7); eq(room.effects.boxesOf('kit_camera'), [], 'camera sees none: no boxes');
+    set('kit_camera', { objects: seen }); run(0.7);
+    // a sensor's reading tag: on a change only, gone after it has been read
+    ok(!room.effects.tagOf('kit_dht11')?.visible, 'DHT11: no tag for the reading it started with');
+    set('kit_dht11', { temperature: 25.5 }); run(0.3);
+    const tag = room.effects.tagOf('kit_dht11'); ok(tag?.visible, 'DHT11 25.5 °C: a reading tag pops up');
+    eq(fxm.readingText('kit_dht11', state.kit_dht11), '25.5 °C · RH 45', 'its text: the reading');
+    eq(fxm.readingText('kit_light', { lux: 80, manual: true }), '80 lx', 'a manual reading: no manual mark on the tag');
+    run(fxm.TAG_HOLD_S + 1); ok(!tag.visible, 'and it fades out');
+    // ✦ effects off: every effect hides; what the devices themselves show stays
+    set('kit_buzzer', { on: true }); set('kit_led', { on: true }); set('kit_pump', { on: true }); set('kit_mic', { db: 70 }); run(0.3);
+    room.effects.set(false); run(0.3);
+    ok(!rings('kit_buzzer') && !beam().visible && !named('kit_camera', 'camera_view')[0].visible && !named('kit_led', 'led_halo')[0].visible && room.effects.boxesOf('kit_camera').length === 0 && !room.effects.tagOf('kit_mic')?.visible, 'effects off: rings, beam, view, halo, boxes and tags hide');
+    ok(light().intensity > 0 && named('kit_pump', 'pump_water_left').length === 1, 'effects off: the LED still lights the bench, the pump still pumps');
+    const f2 = pump.fill; run(1); ok(pump.fill > f2, 'effects off: the water still rises');
+    room.effects.set(true); run(0.3); ok(rings('kit_buzzer') && beam().visible, 'effects on again: back');
   }));
   await check('edge kit · action buttons read as plain verbs ("Show", not "Show kit tm1637"); the aria-label names the device', need(ui)(async ({ eq, ok }) => {
     const { actionLabel } = await import('../js/engine/live.js');

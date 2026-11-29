@@ -124,6 +124,50 @@ export function glowMesh(THREE, geo, hex, emissive, roughness = 0.5) {
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: hex, emissive: emissive ?? hex, emissiveIntensity: 0, roughness }));
 }
 
+// The edge kit's effects switch: what only shows an effect (sound rings, the ultrasonic beam, the camera's view cone and
+// boxes, an LED's halo, water drops and bubbles, the sensors' reading tags) shows while FX.on; what the device itself
+// shows (a lit LED and its light, digits, text, a pointer, spinning cups, water in a tube) always does. room3d.js reads
+// the visitor's choice (localStorage ncb.fx) and the page's ✦ button sets it.
+export const FX = { on: true };
+// An effect-only object: on layer 1 (the room's camera sees it; the AI camera's picture, camview.js, and the
+// ultrasonic's ray, measure.js, do not), never tapped, shadowed, ambient-occluded or counted in a module's bounds.
+export function fxOnly(o) {
+  o.traverse((x) => { x.layers.set(1); x.userData.fx = x.userData.noAO = x.userData.noRaycast = true; x.raycast = () => {}; x.castShadow = x.receiveShadow = false; x.renderOrder = 5; });
+  return o;
+}
+
+// A small text tag that faces the camera, redrawn only when its text changes: tag(THREE, { w, h }) →
+// { sprite, set(text, hex) }. w is its width in metres; the canvas is 256 px wide at w's aspect. sprite.userData.pop
+// scales it (a pop-in); its size is set as it renders (closer than TAG_NEAR it shrinks), not by its scale.
+export const TAG_NEAR = 0.9;
+export function textTag(THREE, { w = 0.2, h = 0.05, px = 256 } = {}) {
+  const c = document.createElement('canvas'); c.width = px; c.height = Math.round((px * h) / w); const g = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = fxOnly(new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 })));
+  sprite.scale.set(w, h, 1); sprite.visible = false; sprite.userData.pop = 1;
+  // w × h (times userData.pop) from TAG_NEAR m away and farther; closer, smaller with the distance, so a tag between a
+  // close-up camera and its subject never fills the view
+  const at = new THREE.Vector3();
+  sprite.onBeforeRender = (r, s, cam) => {
+    sprite.getWorldPosition(at); const k = Math.min(1, at.distanceTo(cam.position) / TAG_NEAR) * sprite.userData.pop;
+    sprite.scale.set(w * k, h * k, 1); sprite.updateMatrixWorld();
+  };
+  let shown = null;
+  return {
+    sprite,
+    set(text, hex = '#29C5E6') {
+      const key = `${text}|${hex}`; if (key === shown) return; shown = key;
+      const W = c.width, H = c.height, r = H * 0.42;
+      g.clearRect(0, 0, W, H);
+      g.fillStyle = 'rgba(12,22,30,.78)'; g.beginPath(); g.moveTo(r, 2); g.lineTo(W - r, 2); g.arc(W - r, H / 2, H / 2 - 2, -Math.PI / 2, Math.PI / 2); g.lineTo(r, H - 2); g.arc(r, H / 2, H / 2 - 2, Math.PI / 2, Math.PI * 1.5); g.fill();
+      g.fillStyle = hex; g.beginPath(); g.arc(r * 0.9, H / 2, H * 0.13, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#F2F7FA'; g.font = `600 ${Math.round(H * 0.5)}px Inter, "Segoe UI", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let s = String(text); while (s.length > 4 && g.measureText(s).width > W - r * 2.6) s = `${s.slice(0, -2)}…`;
+      g.fillText(s, W / 2 + r * 0.35, H / 2 + 1); tex.needsUpdate = true;
+    },
+  };
+}
+
 // A canvas texture the model redraws on change: { c, tex, g }.
 export function screenTex(THREE, w, h) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;

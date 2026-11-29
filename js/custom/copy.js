@@ -29,6 +29,8 @@ export const CUSTOM_COPY = {
   deskBtn: '▭ desk',
   cantMount: 'This module can\'t mount on the car · 这个模块不能装在小车上',
   deskTitle: 'Desk view: the workbench up close',
+  fxBtn: '✦ effects',
+  fxTitle: 'Effects 动效: sound rings, beams, the camera’s view, reading tags (on or off)',
   runHint: 'Drag a device to move it · tap it to rotate · drag the room to orbit',
   rotate: 'Rotate',
   remove: 'Remove',

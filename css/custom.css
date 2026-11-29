@@ -146,3 +146,4 @@
 /* the room's view buttons: ⟲ view and the desk view (js/custom/mount.js), side by side top left */
 .room .viewbtns { position: absolute; left: 10px; top: 10px; z-index: 2; display: flex; gap: 6px; }
 .room .viewbtns .reset { position: static; }
+.room .viewbtns .reset.off { opacity: .6; text-decoration: line-through; } /* ✦ effects switched off */

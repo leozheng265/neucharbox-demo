@@ -6,7 +6,8 @@
 // the fault red); signal LEDs are blue, as on many cheap modules.
 // Static parts that share no texture are merged into one vertex-coloured mesh (and one metal one) per moving group, so a
 // whole kit is two or three draw calls plus its textured faces.
-import { HEX, num, oneDecimal, statusLed, mergeMeshes, canvasTex, screenTex, glowMesh, ease, stepper } from './kit.js';
+import { HEX, num, oneDecimal, statusLed, mergeMeshes, canvasTex, screenTex, glowMesh, ease, stepper, FX, fxOnly, textTag } from './kit.js';
+import { CAMERA_FOV, MAX_CM } from '../measure.js';
 import { bench, KIT_SCALE, BENCH_TOP, BOARD_TOP } from './edgebench.js';
 
 const mm = 0.001 * KIT_SCALE;             // one real millimetre at kit scale
@@ -522,6 +523,20 @@ export default {
       const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0052, 18), new THREE.MeshPhysicalMaterial({ color: 0x1A2440, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
       lens.position.set(cx, cy + 0.003, fz + 0.0192); root.add(lens);
       root.userData.kitEye = [cx, cy + 0.003, fz + 0.02];
+      // Effect (FX): its field of view, CAMERA_FOV across at 4:3, a faint cone VIEW_LEN long from the lens, with a frame
+      // sweeping out along it while it detects; green while it sees something. (effects.js boxes what it sees.)
+      const tH = Math.tan((CAMERA_FOV / 2) * (Math.PI / 180)), tV = tH * 0.75, VL = 0.45;
+      const cone = new THREE.Group(); cone.position.set(...root.userData.kitEye); cone.name = 'camera_view'; root.add(cone);
+      const C4 = [[tH, tV], [-tH, tV], [-tH, -tV], [tH, -tV]];
+      const lines = new Float32Array(C4.flatMap(([x, y], i) => { const [x2, y2] = C4[(i + 1) % 4]; return [0, 0, 0, x * VL, y * VL, VL, x * VL, y * VL, VL, x2 * VL, y2 * VL, VL]; }));
+      const lineGeo = new THREE.BufferGeometry(); lineGeo.setAttribute('position', new THREE.BufferAttribute(lines, 3));
+      const coneLines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0x9FE8FF, transparent: true, opacity: 0.35, depthWrite: false }));
+      const faces = new Float32Array(C4.flatMap(([x, y], i) => { const [x2, y2] = C4[(i + 1) % 4]; return [0, 0, 0, x * VL, y * VL, VL, x2 * VL, y2 * VL, VL]; }));
+      const faceGeo = new THREE.BufferGeometry(); faceGeo.setAttribute('position', new THREE.BufferAttribute(faces, 3));
+      const coneFaces = new THREE.Mesh(faceGeo, new THREE.MeshBasicMaterial({ color: 0x9FE8FF, transparent: true, opacity: 0.015, depthWrite: false, side: THREE.DoubleSide }));
+      const rect = new THREE.BufferGeometry(); rect.setAttribute('position', new THREE.BufferAttribute(new Float32Array(C4.flatMap(([x, y], i) => { const [x2, y2] = C4[(i + 1) % 4]; return [x, y, 1, x2, y2, 1]; })), 3));
+      const sweep = new THREE.LineSegments(rect, new THREE.LineBasicMaterial({ color: 0x9FE8FF, transparent: true, opacity: 0, depthWrite: false }));
+      cone.add(coneLines, coneFaces, sweep); fxOnly(cone); cone.visible = false;
       // the ribbon: from the camera's bottom edge down and back to the CSI connector
       b.wire([[cx, cy - ch / 2, cz - 0.001], [cx, BENCH_TOP + 0.02, cz - 0.004], [cx - 0.02, BENCH_TOP + 0.012, cz - 0.05], [kx, top + 0.02, kz + 0.02], [kx, top + 0.008, kz]], 0xE6E0CC, 0.0028, 24);
       // the monitor on its kickstand at the back right
@@ -571,6 +586,12 @@ export default {
           const key = s.status === 'offline' ? 'off' : s.status === 'fault' ? 'fault' : `${busy ? 'b' : 'l'}:${list.join('|')}`;
           if (key !== shown) { shown = key; draw(key, list, busy); screen.material.emissiveIntensity = key === 'off' ? 0.02 : 0.9; }
           led.set(s, t);
+          cone.visible = FX.on && reading(s);
+          if (cone.visible) {
+            const hex = list.length ? 0x7CF0A6 : 0x9FE8FF, p = (t / 1.6) % 1;
+            coneLines.material.color.setHex(hex); coneFaces.material.color.setHex(hex); sweep.material.color.setHex(hex);
+            sweep.scale.setScalar(0.05 + p * (VL - 0.05)); sweep.material.opacity = 0.5 * (1 - p);
+          }
         },
       };
     },
@@ -630,22 +651,36 @@ export default {
       const led = statusLed(THREE, ledGroup, { at: [lx, BOARD_TOP + 0.0128, lz], r: 0.0045, size: 0.045 });
       led.mesh.scale.y = 1.3;
       b.done(root);
-      // the pulse rings: thin tori in front of the transmitter (on the right, the board being upside down), outward and fading
-      const z0 = fz + ed, z1 = 0.245;
-      const rings = [0, 1, 2].map(() => {
-        const m = quiet(new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 4, 28), new THREE.MeshBasicMaterial({ color: 0xA8E6FF, transparent: true, opacity: 0, depthWrite: false })));
-        m.position.set(ex, cy, z0); m.scale.setScalar(er * 0.9); m.visible = false; m.userData.noRaycast = true; root.add(m); return m; // small from the start: bounds count hidden meshes too
-      });
+      // Effects (FX), along its ray (the page's measurement: from kitEye, local +z, distance_cm away): a faint beam to
+      // what it hits, a ping leaving the transmitter (on the right, the board being upside down) and its echo coming back
+      // to the receiver, a ring on the hit point when the echo leaves it, and the distance on a tag over the hit point.
+      // The ping's round trip is slowed to 0.6 s at 0 cm, 1.5 s at 4 m (the real one is 23 ms at most).
+      const z0 = fz + ed, fxMat = (hex, o) => new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: o, depthWrite: false, side: THREE.DoubleSide });
+      const beamGeo = new THREE.CylinderGeometry(0.0035, 0.0035, 1, 10, 1, true); beamGeo.rotateX(Math.PI / 2); beamGeo.translate(0, 0, 0.5);
+      const beam = fxOnly(new THREE.Mesh(beamGeo, fxMat(0xA8E6FF, 0.16))); beam.position.set(0, cy, z0); beam.name = 'ultrasonic_beam';
+      const ringGeo = new THREE.TorusGeometry(1, 0.06, 4, 28);
+      const ping = fxOnly(new THREE.Mesh(ringGeo, fxMat(0xA8E6FF, 0))), echo = fxOnly(new THREE.Mesh(ringGeo, fxMat(0x7FFFD0, 0)));
+      const hitRing = fxOnly(new THREE.Mesh(ringGeo, fxMat(0xA8E6FF, 0))); hitRing.name = 'ultrasonic_hit';
+      const tag = textTag(THREE, { w: 0.1, h: 0.028 }); tag.sprite.name = 'ultrasonic_tag';
+      for (const m of [beam, ping, echo, hitRing, tag.sprite]) { m.visible = false; root.add(m); }
+      ping.scale.setScalar(er * 0.9); echo.scale.setScalar(er * 0.9); hitRing.scale.setScalar(0.01); // small from the start: bounds count hidden meshes too
       return {
         root,
         update(s = {}, t = 0) {
           led.set(s, t);
-          const on = reading(s), d = Math.max(0, Math.min(1, num(s.distance_cm) / 400)), period = 0.45 + d * 1.1;
-          rings.forEach((m, i) => {
-            const ph = (((t / period) + i / 3) % 1 + 1) % 1;
-            m.visible = on; if (!on) return;
-            const r = er * 0.9 + ph * 0.03; m.scale.setScalar(r); m.position.z = z0 + ph * (z1 - z0); m.material.opacity = 0.5 * (1 - ph) * Math.min(1, ph * 6);
-          });
+          const on = reading(s) && FX.on, cm = Math.max(0, Math.min(MAX_CM, num(s.distance_cm))), hit = cm < MAX_CM, L = Math.max(0.02, cm / 100);
+          for (const m of [beam, ping, echo, tag.sprite]) m.visible = on;
+          hitRing.visible = on && hit;
+          if (!on) return;
+          beam.scale.set(1, 1, L); beam.material.opacity = hit ? 0.16 : 0.07;
+          const period = 0.6 + (cm / MAX_CM) * 0.9, ph = ((t / period) % 1 + 1) % 1;
+          const out = ph < 0.5, k = out ? ph * 2 : (ph - 0.5) * 2; // out: transmitter → hit; back: hit → receiver
+          ping.visible = out; echo.visible = !out && hit;
+          if (out) { ping.position.set(ex * (1 - k), cy, z0 + k * L); ping.scale.setScalar(er * (0.9 + k * 1.6)); ping.material.opacity = 0.55 * (1 - 0.6 * k); }
+          else { echo.position.set(-ex * k, cy, z0 + (1 - k) * L); echo.scale.setScalar(er * (2.5 - k * 1.6)); echo.material.opacity = 0.5 * (0.4 + 0.6 * k); }
+          if (hit) { const f = out ? 0 : 1 - k; hitRing.position.set(0, cy, z0 + L - 0.002); hitRing.scale.setScalar(0.012 + (1 - f) * 0.03); hitRing.material.opacity = 0.75 * f; }
+          tag.set(hit ? `${Math.round(cm)} cm` : 'no echo · 4 m+', hit ? '#7FFFD0' : '#9AA7B2');
+          tag.sprite.position.set(0, cy + 0.055, z0 + (hit ? L : 0.25)); tag.sprite.material.opacity = 0.95;
         },
       };
     },

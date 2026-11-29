@@ -56,7 +56,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       <div class="modebar"><div class="seg" role="group" aria-label="Mode"><button type="button" data-mode="build" aria-pressed="false" disabled>${esc(C.build)}</button><button type="button" data-mode="run" aria-pressed="false" disabled>${esc(C.run)}</button></div><button class="btn small primary done" type="button" disabled>${esc(C.done)}</button></div>
       <div class="spacer"></div><a class="btn small secondary" href="#"><span class="back" aria-hidden="true">‹ </span>Scenes</a><nav class="social" aria-label="Follow NeuCharBox"><span class="social-label">Follow</span>${socialLinks()}</nav></header>
     <div class="stage custom" data-mode="check">
-      <div class="room"><canvas id="room"></canvas><div class="hint" id="hint">${esc(ORBIT_HINT)}</div><div class="viewbtns"><button class="reset" id="resetView" type="button" title="Reset view">⟲ view</button><button class="reset" id="deskView" type="button" title="${esc(C.deskTitle)}">${esc(C.deskBtn)}</button></div><div class="selbar" id="selbar" role="toolbar" aria-label="Selected device" hidden></div><div class="notice" id="notice" role="status" hidden></div><p class="empty-note" id="emptyNote" hidden></p><p class="changed-note" id="changedNote" role="status" hidden>${esc(C.changed)}</p></div>
+      <div class="room"><canvas id="room"></canvas><div class="hint" id="hint">${esc(ORBIT_HINT)}</div><div class="viewbtns"><button class="reset" id="resetView" type="button" title="Reset view">⟲ view</button><button class="reset" id="deskView" type="button" title="${esc(C.deskTitle)}">${esc(C.deskBtn)}</button><button class="reset" id="fxToggle" type="button" title="${esc(C.fxTitle)}" aria-pressed="true">${esc(C.fxBtn)}</button></div><div class="selbar" id="selbar" role="toolbar" aria-label="Selected device" hidden></div><div class="notice" id="notice" role="status" hidden></div><p class="empty-note" id="emptyNote" hidden></p><p class="changed-note" id="changedNote" role="status" hidden>${esc(C.changed)}</p></div>
       <div class="status" id="status" hidden><span class="stext" id="statusText" role="status"></span><span class="clockctl" id="clockctl" hidden></span></div>
       <div class="side">
         <div class="inventory" id="inventory" hidden></div>
@@ -277,6 +277,9 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     });
     R.onPick((id) => { if (controller.mode === 'run' && scene) { wiring.panel?.select(scene.devices[id] ? id : null); ping(id); } });
     $('deskView').onclick = deskView;
+    // ✦ effects: the edge kit's effect-only animations (kit.js FX) on or off, kept for the next visit (room3d.setEffects)
+    const fxBtn = $('fxToggle'), showFx = () => { fxBtn.setAttribute('aria-pressed', String(room3d.effects.on)); fxBtn.classList.toggle('off', !room3d.effects.on); };
+    fxBtn.onclick = () => { room3d.effects.set(!room3d.effects.on); showFx(); }; showFx();
     $('resetView').onclick = () => { fly = null; deskMode = false; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 

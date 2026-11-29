@@ -20,7 +20,17 @@ export function labelOf(type) {
   return name.replace(/[⺀-￿].*$/u, '').trim().toLowerCase() || type;
 }
 
-export const needsScene = (layout) => (layout?.devices ?? []).some((d) => SCENE_TYPES.has(d.type));
+// What is shown of a device into `out` (a Box3): its visible meshes, not its hidden bench on the desk, its unseen tap
+// box or its effects (kit.js fxOnly); the whole object if nothing is shown. Allocates nothing.
+const shown = (m) => { for (let p = m; p; p = p.parent) if (!p.visible) return false; return true; };
+let scratch = null;
+export function shownBoxOf(THREE, obj, out) {
+  scratch ??= new THREE.Box3(); out.makeEmpty();
+  obj.traverse((m) => { if (!m.isMesh || m.userData.proxy || m.userData.fx || !shown(m)) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); out.union(scratch.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
+  return out.isEmpty() ? out.setFromObject(obj) : out;
+}
+
+export const needsScene =(layout) => (layout?.devices ?? []).some((d) => SCENE_TYPES.has(d.type));
 
 // Where a scene sensor looks from, in world space, and the way it faces: { at, fwd } (its matrices up to date).
 export function eyeOf(THREE, holder) {
@@ -37,15 +47,11 @@ export function measureScene({ THREE, scene, layout, objectFor, hubObject }) {
   if (!devs.some((d) => SCENE_TYPES.has(d.type))) return out;
   scene.updateMatrixWorld(true);
   // the room's solid meshes: no tap proxies, highlight shells, sprites (glows, labels) or see-through effects
-  const shown = (m) => { for (let p = m; p; p = p.parent) if (!p.visible) return false; return true; }; // a kit module's bench is hidden on the desk
-  const solid = (m, self) => m.isMesh && shown(m) && !m.userData.proxy && !m.userData.isShell && !m.userData.noRaycast && !(m.material?.transparent && m.material.opacity < 0.3) && !isInside(m, self);
+  // a kit module's bench is hidden on the desk (shown()); effects (userData.fx) are never solid
+  const solid = (m, self) => m.isMesh && shown(m) && !m.userData.proxy && !m.userData.isShell && !m.userData.noRaycast && !m.userData.fx && !(m.material?.transparent && m.material.opacity < 0.3) && !isInside(m, self);
   const isInside = (m, root) => { for (let p = m; p; p = p.parent) if (p === root) return true; return false; };
-  // what is shown of a device (not its hidden bench on the desk, nor its unseen tap box): where the camera sees it
-  const shownBox = (obj) => {
-    const b = new THREE.Box3(), mb = new THREE.Box3();
-    obj.traverse((m) => { if (!m.isMesh || m.userData.proxy || !shown(m)) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); });
-    return b.isEmpty() ? new THREE.Box3().setFromObject(obj) : b;
-  };
+  // what is shown of a device: where the camera sees it
+  const shownBox = (obj) => shownBoxOf(THREE, obj, new THREE.Box3());
   for (const d of devs) {
     if (!SCENE_TYPES.has(d.type)) continue;
     const root = objectFor(d.id); if (!root) continue;

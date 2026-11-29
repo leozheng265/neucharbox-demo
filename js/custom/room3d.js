@@ -19,7 +19,8 @@
 import { typeOf } from './catalog.js';
 import { ROOM, WINDOW, DESK, surfaceUnder } from './layout.js';
 import { DEVICE_UI } from './devices/index.js';
-import { mergeMeshes } from './devices/kit.js';
+import { mergeMeshes, FX } from './devices/kit.js';
+import { createEffects } from './effects.js';
 import { BENCH_TOP } from './devices/edgebench.js';
 import { CHASSIS, slotOf, slotPose } from './assembly.js';
 import { chassisModel, slotMarker } from './devices/chassis.js';
@@ -52,8 +53,15 @@ export function skyAt(hour) {
   return Math.min(1, day + 0.35 * dusk);
 }
 
+// The visitor's effects choice (kit.js FX), kept across visits: localStorage FX_KEY '0' is off.
+export const FX_KEY = 'ncb.fx';
+export function setEffects(on) { FX.on = !!on; try { globalThis.localStorage?.setItem(FX_KEY, on ? '1' : '0'); } catch { /* private mode */ } return FX.on; }
+function loadEffects() { try { FX.on = globalThis.localStorage?.getItem(FX_KEY) !== '0'; } catch { FX.on = true; } }
+
 export function createRoom3d({ R, P, M, THREE, assets = null }) {
   R.scene.background = new THREE.Color(0xDCEBF3);
+  loadEffects();
+  R.camera?.layers?.enable(1); // effects (kit.js fxOnly) are on layer 1: the room sees them, the AI camera's picture does not
   const A = assets?.models ? assets : null;
   // The view out of the window: the photographed garden (dimmed with the clock), or the sky dome without assets.
   if (A?.hdri && R.useHDRBackground) R.useHDRBackground(A.hdri, { rotation: Math.PI / 2 }); else R.useSky?.();
@@ -181,7 +189,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     h.position.set(0, 0, 0); h.rotation.set(0, 0, 0); h.updateMatrixWorld(true);
     const b = new THREE.Box3(), mb = new THREE.Box3();
     o.root.traverse((m) => {
-      if (!m.isMesh || m.userData.proxy) return;
+      if (!m.isMesh || m.userData.proxy || m.userData.fx) return;
       for (let a = m; a && a !== h; a = a.parent) if (!a.visible) return;
       if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
       b.union(mb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld));
@@ -190,7 +198,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     return (o.carBox = b);
   }
   function place(o, d, mount, ui, layout) {
-    const h = o.holder;
+    const h = o.holder; o.reach = null; // its bounds, for skipping it off screen (update): found again where it now is
     const q = d.mount && (layout?.props ?? []).find((x) => x.id === d.mount.to), slot = q && slotOf(d.mount.slot);
     if (slot) {
       // in its slot on the robot car: the slot's anchor point of the module on the slot, turned as the car and slot are
@@ -230,7 +238,7 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       }
     });
     R.pruneTwins?.(); // the renderer's shadow twins of this device's wall-hung meshes
-    objs.delete(id);
+    objs.delete(id); fx.drop(id);
   }
 
   // The robot car chassis (assembly.js): props of the layout, each with a marker per slot (hidden: slotHints shows them).
@@ -282,6 +290,19 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
   }
   const pulse = (o) => { if (!o.hi) return; o.hi.update(); if (o.cut) for (const s of o.shells) s.visible = false; };
 
+  // Effects over devices (effects.js): the camera's boxes, the sensors' reading tags.
+  const fx = createEffects({ THREE, scene: R.scene, entries: () => objs, hubObject: hub.root });
+  // Off screen, a device's model skips its update (its animation waits; it catches up from its state when seen again).
+  // Only with a real renderer (the Node checks have none) and never for a model whose effects reach out of its bounds
+  // (the ultrasonic's beam, the camera's view): KEEP_UPDATING. A hidden tab runs no frames at all (requestAnimationFrame).
+  const KEEP_UPDATING = new Set(['kit_ultrasonic', 'kit_camera']);
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sph = new THREE.Sphere(), bb = new THREE.Box3();
+  function onScreen(o) {
+    if (!o.reach) { o.holder.updateWorldMatrix(true, true); bb.setFromObject(o.holder); if (bb.isEmpty()) return true; bb.getBoundingSphere(sph); o.reach = sph.radius + sph.center.distanceTo(o.holder.position) + 0.05; } // round the holder, so a turn keeps it inside
+    sph.center.copy(o.holder.position); sph.radius = o.reach;
+    return frustum.intersectsSphere(sph);
+  }
+
   return {
     sync, focus,
     update(state, t) {
@@ -290,16 +311,22 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
       const hs = state?.hub, on = hs && (hs.status === 'online' || hs.status === 'on');
       hub.ledMat.emissiveIntensity = on ? (2.5 + Math.sin(t * 2.2) * 1.5) * (Number.isFinite(hs.led) ? hs.led : 1) : 0;
       pulse(hub);
+      const cull = !!R.renderer && !!R.camera;
+      if (cull) { R.camera.updateMatrixWorld(); pv.multiplyMatrices(R.camera.projectionMatrix, R.camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv); }
       for (const [id, o] of objs) {
         const s = state?.[id] || (o.idle ||= { ...typeOf(o.type).initial, status: 'online' });
+        if (cull && !KEEP_UPDATING.has(o.type) && !onScreen(o)) { pulse(o); continue; }
         o.model.update(s, t, env); pulse(o);
       }
+      fx.update(state, t);
       dealSlots();
     },
     reset() { for (const o of [hub, ...objs.values()]) if (o.hi) { o.cut = true; for (const s of o.shells) s.visible = false; } },
     objectFor: (id) => (id === 'hub' ? hub.root : objs.get(id)?.holder ?? props.get(id)?.root ?? null),
     hubObject: hub.root,
     desk, slotHints,
+    effects: { get on() { return FX.on; }, set: setEffects, tagOf: fx.tagOf, boxesOf: fx.boxesOf },
+    modelOf: (id) => objs.get(id)?.model ?? null,
     pickIds: () => ['hub', ...props.keys(), ...objs.keys()],
   };
 }
