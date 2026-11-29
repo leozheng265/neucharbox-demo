@@ -294,10 +294,10 @@ export async function customChecks({ report, guardHits }) {
     return b.min.y >= -ROOM_EPS && b.max.y <= 2.8 + ROOM_EPS && b.min.x >= -4 - ROOM_EPS && b.max.x <= 4 + ROOM_EPS && b.min.z >= -3 - ROOM_EPS && b.max.z <= 3 + ROOM_EPS
       ? null : `box (${f(b.min.x)}, ${f(b.min.y)}, ${f(b.min.z)}) – (${f(b.max.x)}, ${f(b.max.y)}, ${f(b.max.z)})`;
   };
-  const room3dOn = async () => {
+  const room3dOn = async (assets = null) => {
     const { THREE, parts } = await env();
     const R = stubRenderer(), M = parts.materials(), P = parts.parts(R.scene, M);
-    return { THREE, R, room: r3.createRoom3d({ R, P, M, THREE, store: null }) };
+    return { THREE, R, room: r3.createRoom3d({ R, P, M, THREE, store: null, assets }) };
   };
 
   // The edge kit (边缘设备套件): its preset room, the room environment panel and what the page measures in the scene.
@@ -377,12 +377,32 @@ export async function customChecks({ report, guardHits }) {
     const c = clampToDesk({ x: 9, z: -9 }); ok(onDesk(c) && c.x < DESK.x + DESK.w / 2 && c.z > DESK.z - DESK.d / 2, 'clampToDesk keeps a point on the desk');
     eq(surfaceUnder({ type: 'blinds', x: DESK.x, z: DESK.z }), null, 'a wall device never stands on it');
     const { R, room } = await room3dOn(), { BENCH_TOP } = await import('../js/custom/devices/edgebench.js');
-    ok(room.desk?.name === 'workbench' && R.scene.getObjectByName('workbench_mat'), 'the room has its workbench and mat');
+    ok(room.desk?.name === 'workbench' && R.scene.getObjectByName('workbench_cover'), 'the room has its workbench and its cover');
     room.sync(L);
     const h = room.objectFor('kit_pump');
     ok(Math.abs(h.position.y - (DESK.top - BENCH_TOP)) < 1e-9 && h.getObjectByName('bench_top').visible === false, 'a module on the desk: its bench hidden, its parts on the mat');
     const moved = lay.moveDevice(L, 'kit_pump', { x: 3, z: 2 }); room.sync(moved);
     ok(onDesk(moved.devices[0]) && Math.abs(h.position.y - (DESK.top - BENCH_TOP)) < 1e-9 && h.getObjectByName('bench_top').visible === false, 'dragged off the desk: it stops at the desk edge, still without its bench');
+  }));
+  // Leo, 2026-11-29: the event's desk cover on the workbench (assets/images/desk_cover.jpg from tools/desk-cover).
+  await check('desk · the event desk cover: the photo over the whole top (back edge at -z), a navy hem, plain navy without it', need(r3)(async ({ eq, ok }) => {
+    const fs = await import('node:fs'), { DESK } = lay;
+    const jpg = fs.readFileSync(new URL('../assets/images/desk_cover.jpg', import.meta.url));
+    let i = 2, size = null; while (i < jpg.length) { const m = jpg[i + 1], len = jpg.readUInt16BE(i + 2); if (m >= 0xC0 && m <= 0xC2) { size = [jpg.readUInt16BE(i + 7), jpg.readUInt16BE(i + 5)]; break; } i += 2 + len; }
+    ok(size && Math.abs(size[0] / size[1] - DESK.w / DESK.d) < 0.002, `the cover picture has the desk's shape (${size})`);
+    ok(fs.existsSync(new URL('../tools/desk-cover/opathon-cover-photo.jpg', import.meta.url)) && fs.existsSync(new URL('../tools/desk-cover/make-desk-cover.py', import.meta.url)), 'the photo and the script that made it are kept');
+    eq(r3.ROOM_ASSETS.images, ['desk_cover'], 'the page asks for the cover');
+    const src = fs.readFileSync(new URL('../js/engine/assets.js', import.meta.url), 'utf8');
+    ok(src.includes('`${base}images/${id}.jpg`') && src.includes(".catch((e) => console.warn('[ncb] image not loaded:'"), 'assets.js loads images, and a missing one never costs the room its other assets');
+    const { THREE } = await env(), photo = new THREE.Texture();
+    const cover = (await room3dOn({ images: { desk_cover: photo } })).R.scene.getObjectByName('workbench_cover');
+    ok(cover.material[2].map === photo && cover.material.filter((m) => m.map).length === 1, 'the photo is on the top face (+y) only');
+    ok(Math.abs(cover.geometry.parameters.width - DESK.w) < 0.01 && Math.abs(cover.geometry.parameters.depth - DESK.d) < 0.01, 'over the whole top');
+    const uv = cover.geometry.attributes.uv, pos = cover.geometry.attributes.position, top = []; // BoxGeometry faces: +x, -x, +y (vertices 8-11), …
+    for (let k = 8; k < 12; k++) top.push([pos.getX(k), pos.getY(k), pos.getZ(k), uv.getX(k), uv.getY(k)]);
+    ok(top.every(([x, y, z, u, v]) => y > 0 && (x > 0) === (u > 0.5) && (z < 0) === (v > 0.5)), 'the picture left at -x, its top (the upside-down block) at the back: the front block reads from in front of the desk');
+    const { R } = await room3dOn(), plain = R.scene.getObjectByName('workbench_cover');
+    ok(!plain.material[2].map && plain.material[2].color.getHex() === r3.DESK_COVER.navy && R.scene.getObjectByName('workbench_cover_hem'), 'no picture: plain navy cloth, hem still there');
   }));
   // Leo, 2026-11-29: most kit modules stood on their old little benches around the desk. A room saved before the desk
   // existed (the first preset spread them over the room) loaded as it was, and a drag, a full desk or a car taken away

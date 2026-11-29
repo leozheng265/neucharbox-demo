@@ -11,6 +11,7 @@
 // takes its shadow with it.
 // assets (optional, js/engine/assets.js loadAssets(ROOM_ASSETS)): the real floor, walls, window view and the hub's side
 // table, passed on to each model as `A` (devices/index.js); without them the room is built from primitives as before.
+// assets.images.desk_cover (on its own too): the event's desk cover on the workbench; without it a plain navy cloth.
 // update() runs every frame; a device with no slice in `state` yet (one just added while building) shows its catalog
 // initial state. Each model's update also gets the room's light outside, env = { hour, sky } (sky: 0 at night, 1 by day),
 // for parts that show the daylight (the blinds' own pane). The page passes its `store` too; the room reads only the
@@ -18,7 +19,7 @@
 import { typeOf } from './catalog.js';
 import { ROOM, WINDOW, DESK, surfaceUnder } from './layout.js';
 import { DEVICE_UI } from './devices/index.js';
-import { mergeMeshes, canvasTex } from './devices/kit.js';
+import { mergeMeshes } from './devices/kit.js';
 import { BENCH_TOP } from './devices/edgebench.js';
 import { CHASSIS, slotOf, slotPose } from './assembly.js';
 import { chassisModel, slotMarker } from './devices/chassis.js';
@@ -26,7 +27,10 @@ import { START_HOUR } from './scene.js';
 
 const HX = ROOM.w / 2, HZ = ROOM.d / 2;
 // What the custom room asks js/engine/assets.js for (the same files as Home: one download serves both).
-export const ROOM_ASSETS = { models: ['side_table_01', 'potted_plant_02', 'modern_ceiling_lamp_01', 'vintage_electric_kettle'], textures: ['wood_floor', 'painted_plaster_wall'], hdri: 'charolettenbrunn_park_2k.hdr' };
+export const ROOM_ASSETS = { models: ['side_table_01', 'potted_plant_02', 'modern_ceiling_lamp_01', 'vintage_electric_kettle'], textures: ['wood_floor', 'painted_plaster_wall'], hdri: 'charolettenbrunn_park_2k.hdr', images: ['desk_cover'] };
+// The workbench's cloth: the event's desk cover (assets/images/desk_cover.jpg, made by tools/desk-cover from a photo of
+// the real one: navy, the same Senparc · NeuCharBox · 奥派松 OPATHON block on each edge, facing out), its colour without it.
+export const DESK_COVER = { navy: 0x242A68, skirt: 0.06 };
 const MAPS = ['map', 'bumpMap', 'emissiveMap', 'roughnessMap', 'normalMap', 'alphaMap'];
 // Real point lights in the room at once. Lit lights take the slots first (in layout order), then dark ones fill what is
 // left; a light past the budget still glows (shade and bulb) but lights nothing: twenty point lights in every lit
@@ -95,24 +99,30 @@ export function createRoom3d({ R, P, M, THREE, assets = null }) {
     return { root, ledMat: unit.ledMat, hi: null, shells: null, cut: false };
   })();
 
-  // The workbench (layout.js DESK): a steel-framed lab bench with a lower shelf and a green work mat with a 5 cm grid.
-  // Floor devices over it stand on the mat; an edge-kit module there leaves its own little bench out (place below).
+  // The workbench (layout.js DESK): a steel-framed lab bench with a lower shelf, its top under the event's desk cover
+  // (DESK_COVER): the picture over the whole top, the front block at the front edge (+z) reading from in front of the
+  // desk and each other block facing out from its own edge, as on the real cloth, which hangs a few cm over the edges.
+  // Floor devices over it stand on the cloth; an edge-kit module there leaves its own little bench out (place below).
   const desk = (() => {
     const T = DESK.top, mat = 0.004, board = 0.04, legH = T - mat - board;
     const steel = new THREE.MeshStandardMaterial({ color: 0x8E979E, metalness: 0.85, roughness: 0.35 });
     const wood = new THREE.MeshStandardMaterial({ color: 0xD9C8A9, roughness: 0.6 });
-    const grid = canvasTex(THREE, (g, cw, ch) => {
-      g.fillStyle = '#2F6E5C'; g.fillRect(0, 0, cw, ch); g.strokeStyle = 'rgba(214,236,226,0.35)'; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(0, 1); g.lineTo(cw, 1); g.moveTo(1, 0); g.lineTo(1, ch); g.stroke();
-    }, 64, 64);
-    grid.repeat.set((DESK.w - 0.1) / 0.05, (DESK.d - 0.1) / 0.05);
+    const photo = assets?.images?.desk_cover ?? null;
+    const cloth = new THREE.MeshStandardMaterial({ color: photo ? 0xFFFFFF : DESK_COVER.navy, map: photo, roughness: 0.95 });
+    const hem = new THREE.MeshStandardMaterial({ color: DESK_COVER.navy, roughness: 0.95 });
     const top = P.box(DESK.w, board, DESK.d, wood, 0, T - mat - board / 2, 0, 0.01); top.name = 'workbench_top';
-    const pad = P.box(DESK.w - 0.1, mat, DESK.d - 0.1, new THREE.MeshStandardMaterial({ map: grid, roughness: 0.85 }), 0, T - mat / 2, 0); pad.name = 'workbench_mat';
+    // a box's top face shows the whole picture, its top edge at the back (-z), so the other faces are the plain hem colour
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(DESK.w + 0.004, mat, DESK.d + 0.004), [hem, hem, cloth, hem, hem, hem]);
+    pad.position.set(0, T - mat / 2, 0); pad.receiveShadow = true; pad.name = 'workbench_cover';
+    const sk = DESK_COVER.skirt, skirt = mergeMeshes(THREE, [
+      P.box(DESK.w + 0.008, sk, 0.003, hem, 0, T - sk / 2, DESK.d / 2 + 0.0035), P.box(DESK.w + 0.008, sk, 0.003, hem, 0, T - sk / 2, -DESK.d / 2 - 0.0035),
+      P.box(0.003, sk, DESK.d + 0.008, hem, DESK.w / 2 + 0.0035, T - sk / 2, 0), P.box(0.003, sk, DESK.d + 0.008, hem, -DESK.w / 2 - 0.0035, T - sk / 2, 0),
+    ], hem, { consume: true }); skirt.name = 'workbench_cover_hem';
     const legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => P.box(0.05, legH, 0.05, steel, sx * (DESK.w / 2 - 0.06), legH / 2, sz * (DESK.d / 2 - 0.06)));
     const rails = [-1, 1].map((sz) => P.box(DESK.w - 0.12, 0.04, 0.03, steel, 0, T - mat - board - 0.03, sz * (DESK.d / 2 - 0.06)));
     const frame = mergeMeshes(THREE, [...legs, ...rails], steel, { consume: true }); frame.name = 'workbench_frame';
     const shelf = P.box(DESK.w - 0.14, 0.025, DESK.d - 0.14, wood, 0, 0.18, 0); shelf.name = 'workbench_shelf';
-    const root = P.group(top, pad, frame, shelf); root.name = 'workbench'; root.position.set(DESK.x, 0, DESK.z);
+    const root = P.group(top, pad, skirt, frame, shelf); root.name = 'workbench'; root.position.set(DESK.x, 0, DESK.z);
     return root;
   })();
 

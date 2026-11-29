@@ -131,12 +131,15 @@ async function exportDevice(type) {
   return { buf, info: await check(type, buf, [type]) };
 }
 
-// The preset room as the 3D page builds it without its photographed assets (so the file stays small).
+// The preset room as the 3D page builds it without its photographed assets (so the file stays small), but with the
+// event's desk cover on the workbench (assets/images/desk_cover.jpg, kept a JPEG in the file).
 async function exportRoom() {
   const scene = new THREE.Scene(), P = partsMod.parts(scene, M);
   const noop = () => {};
   const R = { THREE, scene, addPickable: noop, removePickable: noop, unping: noop, pruneTwins: noop, contact: null, daylight: noop, useSky: noop, lights: null, addContactShadows: noop };
-  const room = createRoom3d({ R, P, M, THREE, assets: null });
+  const cover = await new THREE.TextureLoader().loadAsync('../assets/images/desk_cover.jpg');
+  cover.colorSpace = THREE.SRGBColorSpace; cover.userData.mimeType = 'image/jpeg';
+  const room = createRoom3d({ R, P, M, THREE, assets: { images: { desk_cover: cover } } });
   const L = edgeKitLayout(); room.sync(L);
   const state = Object.fromEntries(L.devices.map((d) => [d.id, stateOf(d.type)]));
   state.hub = { status: 'online', led: 1 }; state.env = { hour: 12 };

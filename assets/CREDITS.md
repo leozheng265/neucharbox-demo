@@ -23,3 +23,9 @@ All from Poly Haven (https://polyhaven.com), licensed CC0 (public domain). Model
 - textures/poly_wool_herringbone: https://polyhaven.com/a/poly_wool_herringbone
 - textures/garage_floor: https://polyhaven.com/a/garage_floor
 - hdri/charolettenbrunn_park_2k.hdr: https://polyhaven.com/a/charolettenbrunn_park
+
+# Not third-party
+
+- images/desk_cover.jpg: the desk cover of the 奥派松 OPATHON event (Senparc 盛派 · NeuCharBox), made by
+  tools/desk-cover/make-desk-cover.py from a photo of the real cover (tools/desk-cover/opathon-cover-photo.jpg).
+  Senparc's own design and brand marks, not CC0.

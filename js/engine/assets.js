@@ -1,6 +1,8 @@
 // Real-world assets for a scene's room (assets/CREDITS.md: Poly Haven, CC0): glTF models at 1k textures, PBR texture
 // sets (colour, OpenGL normal, roughness) and an HDRI for the view out of the window. A scene lists what it wants in
-//   scene.assets = { models: ['Sofa_01', …], textures: ['wood_floor', …], hdri: 'name_2k.hdr' }
+//   scene.assets = { models: ['Sofa_01', …], textures: ['wood_floor', …], hdri: 'name_2k.hdr', images: ['desk_cover', …] }
+// images: single colour pictures (assets/images/<id>.jpg) as out.images[id]; one that fails to load is left out (warned),
+// the rest of the room still gets its assets.
 // and main.js loads them before build(), which gets them as `assets`. A room must still build without them (Node
 // tests, a failed download): build() falls back to its primitives.
 import * as THREE from 'three';
@@ -35,6 +37,12 @@ export async function loadAssets(spec, base = 'assets/') {
       const url = `${base}textures/${id}/${file}.jpg`;
       jobs.push(once(url, () => tl.loadAsync(url)).then((t) => { t = t.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; t.userData.shared = true; set[key] = t; }));
     }
+  }
+  out.images = {};
+  for (const id of spec.images || []) {
+    const url = `${base}images/${id}.jpg`;
+    jobs.push(once(url, () => tl.loadAsync(url)).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; t.userData.shared = true; out.images[id] = t; })
+      .catch((e) => console.warn('[ncb] image not loaded:', url, e)));
   }
   if (spec.hdri) { const url = `${base}hdri/${spec.hdri}`; jobs.push(once(url, () => hl.loadAsync(url)).then((t) => { t.mapping = THREE.EquirectangularReflectionMapping; out.hdri = t; })); }
   await Promise.all(jobs);
