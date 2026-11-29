@@ -36,6 +36,7 @@ import { createKitAudio } from './kitaudio.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ORBIT_HINT = coarse ? 'drag · pinch · tap a device' : 'drag to orbit · scroll to zoom · right-drag to pan · tap a device';
+const hintFor = (m) => (m === 'build' ? C.hint : m === 'run' ? C.runHint : ORBIT_HINT);
 const NOTICE_MS = 4500;
 const KIT_MIN_DISTANCE = 0.35; // how close the camera may come once it has flown to an edge-kit bench
 const THUMB_IDLE_MS = 60000; // build mode closed this long: the pictures' WebGL context goes (it is built again on return)
@@ -73,7 +74,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
   let controller = null, placement = null, inventory = null, scene = null, hooks = null, wiring = null, thumbs = null, thumbTimer = 0, tools = null, audio = null;
   const thumbsDone = new Set();
   const baselineRef = { current: null };
-  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false;
+  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false, lastMeasure = 0;
   const teardown = () => {
     if (torn) return; torn = true;
     clearTimeout(noticeTimer); clearTimeout(thumbTimer);
@@ -104,6 +105,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     const ping = (id) => {
       const n = id === 'hub' ? 'NeuCharBox' : scene?.devices[id]?.name; if (!n) return;
       room3d.focus(id); R.ping(id, n, { hold: 1200 });
+      if (controller?.mode === 'run') placement?.select(id); // its Rotate, as a tap in the room gives
       closeUp(id);
     };
     // An edge-kit module is a few centimetres on a bench: from across the room its display or LED is a dot. Picking one
@@ -161,8 +163,8 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     function showMode(m) {
       stage.dataset.mode = m;
       invEl.hidden = m !== 'build'; panelEl.hidden = m !== 'run'; chatEl.hidden = m === 'build'; statusEl.hidden = m !== 'run';
-      hintEl.textContent = m === 'build' ? C.hint : ORBIT_HINT;
-      if (m !== 'build') placement?.clear();
+      hintEl.textContent = hintFor(m);
+      placement?.clear(); // a build-mode selection would bring its Remove into run mode
       // build: the phone sheet starts folded, so the room shows; leaving it arms the timer that frees the thumbnails' WebGL context
       if (m === 'build') { inventory?.open(false); inventory?.refresh(); fillThumbs(); } else if (thumbs && !thumbTimer) thumbTimer = setTimeout(() => { thumbTimer = 0; thumbs.dispose(); }, THUMB_IDLE_MS);
       updateBar();
@@ -187,7 +189,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       storage, makeLive,
       ui: {
         mode: (m) => showMode(m),
-        layout: (l) => { dropGone(store, l); room3d.sync(l); placement?.sync(l); inventory?.refresh(); updateBar(); },
+        layout: (l) => { dropGone(store, l); room3d.sync(l); placement?.sync(l); inventory?.refresh(); updateBar(); if (!placement?.dragging) lastMeasure = 0; },
         notice: (kind) => { if (kind !== 'changed') say(C[kind]); }, // 'changed' shows as the persistent #changedNote
       },
     });
@@ -213,18 +215,21 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       clockCtl, editRoot: app, getLive: () => controller?.live, tools, env,
     });
     // What the edge kit's scene sensors measure (measure.js): the ultrasonic distance and what the AI camera sees, sent
-    // once a second at most and only when it changed, for a device not set by hand and not offline.
-    const sent = new Map(); let lastMeasure = 0;
+    // once a second at most and only when it changed, for a device not set by hand and not offline. Not while a device
+    // is being dragged (a moving device would spend the room's /set budget); at once when it is dropped or turned. A
+    // refused measurement (the rate limit) is sent again on the next pass.
+    const sent = new Map();
     audio = createKitAudio();
     function measureTick(now) {
       const live = controller.live;
-      if (controller.mode !== 'run' || !live?.active || !live.sessionId || now - lastMeasure < 1000 || !needsScene(controller.layout)) return;
+      if (controller.mode !== 'run' || !live?.active || !live.sessionId || placement?.dragging || now - lastMeasure < 1000 || !needsScene(controller.layout)) return;
       lastMeasure = now;
       for (const m of measureScene({ THREE: R.THREE, scene: R.scene, layout: controller.layout, objectFor: room3d.objectFor, hubObject: room3d.hubObject })) {
         const s = store.state[m.id]; if (!s || s.manual || s.status === 'offline' || s.status === 'fault') continue;
         const key = `${live.sessionId}|${m.id}.${m.field}`;
         if (s[m.field] === m.value || sent.get(key) === m.value) continue;
-        sent.set(key, m.value); live.measure(m.id, m.field, m.value);
+        sent.set(key, m.value);
+        Promise.resolve(live.measure(m.id, m.field, m.value)).then((ok) => { if (!ok && sent.get(key) === m.value) sent.delete(key); });
       }
     }
     room3d.sync(controller.layout);
@@ -237,7 +242,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     $('resetView').onclick = () => { fly = null; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 
-    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar') });
+    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = 0; } });
     inventory = createInventory(invEl, {
       onAdd: (type) => { const id = controller.add(type); if (id) placement.select(id); },
       onClear: () => { placement.clear(); controller.clear(); },

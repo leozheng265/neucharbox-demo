@@ -1,6 +1,9 @@
-// Build mode in the 3D room: drag a device (or the hub) to move it, tap it to select it. Pointer events, so mouse, pen
-// and touch work alike.
-//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled? }) → { select(id), clear(), sync(layout), selected, dispose() }
+// Build and run mode in the 3D room: drag a device (or the hub) to move it, tap it to select it. Pointer events, so
+// mouse, pen and touch work alike. Run mode moves and rotates as build mode does (the live session stays: a move changes
+// nothing on the server), but its selection bar has no Remove: taking a device out is a device change, made in build mode.
+//   createPlacement({ R, room3d, controller, canvas, selbar?, enabled?, removable?, onDragEnd? })
+//     → { select(id), clear(), sync(layout), selected, dragging, dispose() }
+// onDragEnd(id) runs once a drag that moved the device has ended (mount.js measures the scene again then).
 // A pointerdown on a device's tap target turns the orbit controls off until its pointerup (the listener runs in the
 // capture phase on the room, so OrbitControls never sees the press). Past a 6 px slop the device follows the pointer:
 // a floor device and the hub over the floor plane, a wall device along the two back walls, a ceiling device over the
@@ -65,15 +68,17 @@ export function dragTo(mount, hit, grab) {
 export const isTap = (a, b, slop = TAP_SLOP) => Math.hypot(b.x - a.x, b.y - a.y) <= slop;
 
 // What the selection bar shows for an id in this layout, or null when it isn't there.
-export function selection(layout, id) {
+// remove: false leaves Remove out (run mode).
+export function selection(layout, id, { remove = true } = {}) {
   if (id === 'hub') return { id, name: 'NeuCharBox', rotate: false, remove: false };
   const d = layout?.devices?.find((x) => x.id === id), t = d && typeOf(d.type);
   if (!t) return null;
-  return { id, name: nameOf(d.type, d.id).name, rotate: t.mount !== 'wall', remove: true };
+  return { id, name: nameOf(d.type, d.id).name, rotate: t.mount !== 'wall', remove: !!remove };
 }
 
 // ---- the page side ----
-export function createPlacement({ R, room3d, controller, canvas, selbar = document.getElementById('selbar'), enabled = () => controller.mode === 'build' }) {
+export function createPlacement({ R, room3d, controller, canvas, selbar = document.getElementById('selbar'),
+  enabled = () => controller.mode === 'build' || controller.mode === 'run', removable = () => controller.mode === 'build', onDragEnd = () => {} }) {
   const THREE = R.THREE, host = canvas.parentElement;
   const caster = new THREE.Raycaster(), ndc = new THREE.Vector2();
   selbar.innerHTML = `<span class="sel-name"></span><button class="btn small sel-rotate" type="button">${C.rotate}</button><button class="btn small sel-remove" type="button">${C.remove}</button>`;
@@ -107,13 +112,13 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
     nameEl.textContent = s.name; rotBtn.hidden = !s.rotate; remBtn.hidden = !s.remove; selbar.hidden = false;
   }
   function select(id) {
-    const s = selection(controller.layout, id);
+    const s = selection(controller.layout, id, { remove: removable() });
     if (!s) return clear();
     selected = id; show(s); room3d.focus(id);
   }
   function clear() { selected = null; selbar.hidden = true; }
   rotBtn.onclick = () => { if (selected && selected !== 'hub') { controller.rotate(selected); room3d.focus(selected); } };
-  remBtn.onclick = () => { if (selected && selected !== 'hub') { const id = selected; clear(); controller.remove(id); } };
+  remBtn.onclick = () => { if (selected && selected !== 'hub' && removable()) { const id = selected; clear(); controller.remove(id); } };
 
   function flush() {
     raf = 0;
@@ -128,6 +133,7 @@ export function createPlacement({ R, room3d, controller, canvas, selbar = docume
     R.controls.enabled = true; host.classList.remove('dragging');
     try { if (canvas.hasPointerCapture?.(d.pointerId)) canvas.releasePointerCapture(d.pointerId); } catch { /* already released */ }
     if (tapped || d.moved) select(d.id);
+    if (d.moved) onDragEnd(d.id);
   }
 
   function onDown(e) {

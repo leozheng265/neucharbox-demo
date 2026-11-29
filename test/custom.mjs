@@ -665,6 +665,31 @@ export async function customChecks({ report, guardHits }) {
     t.c.teardown();
   }));
 
+  await check('controller · moving and turning in run mode keeps the session and saves the layout', live2(ctl, cpy)(async ({ eq, ok }) => {
+    const t = rig(); t.c.ready(); t.c.add('floor_lamp'); await t.c.done();
+    const first = t.c.live; eq(t.c.mode, 'run', 'run');
+    t.c.move('floor_lamp', { x: 1.2, z: 0.8 }); t.c.rotate('floor_lamp'); t.c.moveHub({ x: 0.5, z: -1 });
+    const saved = JSON.parse(t.storage.getItem('ncb.customRoom')), d = saved.devices.find((x) => x.id === 'floor_lamp');
+    eq([d.x, d.z, saved.hub.x, saved.hub.z], [1.2, 0.8, 0.5, -1], 'saved as moved'); ok(d.rot !== 0, 'saved as turned');
+    eq([t.c.mode, t.c.live === first, t.c.live.active, t.c.changedSinceRun, t.notices], ['run', true, true, false, []], 'still run, same live, no notice');
+    eq(postsTo(t.mock, /^sessions$/).length, 1, 'no new POST sessions');
+    eq(t.mock.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/set')).length, 0, 'a move sends nothing to the server');
+    t.c.teardown();
+  }));
+
+  await check('run mode · drag and Rotate work in the room; Remove stays in build mode; a drop measures the scene again', async ({ eq, ok }) => {
+    const { readFileSync } = await import('node:fs'), src = (f) => readFileSync(new URL(`../js/custom/${f}`, import.meta.url), 'utf8');
+    const place = src('placement.js'), mount = src('mount.js'), cp = await import('../js/custom/copy.js');
+    ok(place.includes("enabled = () => controller.mode === 'build' || controller.mode === 'run'"), 'placement is on in build and run mode');
+    ok(place.includes("removable = () => controller.mode === 'build'") && place.includes('selection(controller.layout, id, { remove: removable() })'), 'Remove only in build mode');
+    ok(mount.includes('onDragEnd: () => { lastMeasure = 0; }') && mount.includes('placement?.dragging ||'), 'mount.js: no measuring mid-drag, at once after the drop');
+    ok(mount.includes("if (controller?.mode === 'run') placement?.select(id)"), 'a card pick in run mode selects the device (its Rotate)');
+    eq(typeof cp.CUSTOM_COPY.runHint, 'string', 'a run-mode hint');
+    const pl2 = await import('../js/custom/placement.js'), lay2 = await import('../js/custom/layout.js');
+    let L = lay2.emptyLayout(); L = lay2.addDevice(L, 'kit_stepper').layout;
+    eq(pl2.selection(L, 'kit_stepper', { remove: false }), { id: 'kit_stepper', name: pl2.selection(L, 'kit_stepper').name, rotate: true, remove: false }, 'run-mode selection: Rotate, no Remove');
+  });
+
   await check('controller · a device change closes the old live before the new session', live2(ctl, cpy)(async ({ eq, ok }) => {
     const t = rig(); t.c.ready(); t.c.add('floor_lamp'); await t.c.done();
     for (let i = 0; i < 6; i++) {

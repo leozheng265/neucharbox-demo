@@ -25,6 +25,7 @@ export const CUSTOM_COPY = {
   sheetOpen: 'Show all devices',
   sheetClose: 'Show fewer devices',
   hint: 'Drag to move · tap a device to rotate or remove',
+  runHint: 'Drag a device to move it · tap it to rotate · drag the room to orbit',
   rotate: 'Rotate',
   remove: 'Remove',
   toBuilding: 'Back to building',
