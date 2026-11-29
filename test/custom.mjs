@@ -337,6 +337,34 @@ export async function customChecks({ report, guardHits }) {
     ok(wall.value > 5 && wall.value <= 60, `facing the front wall from 40 cm: ${wall.value} cm`);
     eq(meas.needsScene(L), true, 'the kit room needs measuring');
   }));
+  await check('edge kit · action buttons read as plain verbs ("Show", not "Show kit tm1637"); the aria-label names the device', need(ui)(async ({ eq, ok }) => {
+    const { actionLabel } = await import('../js/engine/live.js');
+    for (const t of types().filter((x) => x.category === 'Edge kit')) for (const a of t.actions) {
+      const label = actionLabel({ verb: a.verb, name: `${a.verb}_${t.type}` }); // how a Build-your-own room's devices answer (CustomRoom.cs)
+      const words = a.verb === 'goto' ? 'go to' : a.verb.replace(/_/g, ' ');
+      eq(label, words.charAt(0).toUpperCase() + words.slice(1), `${t.type} ${a.verb}`);
+      ok(!/kit|\d/i.test(label), `${t.type}: "${label}" names no device`);
+    }
+    const src = (await import('node:fs')).readFileSync(new URL('../js/engine/livetools.js', import.meta.url), 'utf8');
+    ok(src.includes("go.setAttribute('aria-label', `${d.name}: ${label}`)"), 'aria-label "<device name>: <verb>"');
+  }));
+  await check('edge kit · the AI camera\'s picture is drawn from its own eye, facing where it faces', need(ui, r3)(async ({ eq, ok }) => {
+    const cv = await import('../js/custom/camview.js'), [pre] = kitMods;
+    const { THREE, room } = await room3dOn();
+    const L = pre.edgeKitLayout(); room.sync(L);
+    ok(Math.abs(cv.VIEW_VFOV - 55.4) < 0.2, `70° across at 4:3 is about 55° tall: ${cv.VIEW_VFOV}`);
+    eq([cv.VIEW_W, cv.VIEW_H], [320, 240], 'a small picture');
+    const holder = room.objectFor('kit_camera'), d = L.devices.find((x) => x.id === 'kit_camera');
+    for (const rot of [0, 90]) {
+      holder.rotation.y = (rot * Math.PI) / 180; holder.updateMatrixWorld(true);
+      const cam = cv.viewCamera(THREE, holder), dir = cam.getWorldDirection(new THREE.Vector3());
+      ok(Math.hypot(cam.position.x - d.x, cam.position.z - d.z) < 0.35 && cam.position.y > 0.6 && cam.position.y < 0.9, `rot ${rot}: at the camera on its bench (${cam.position.toArray().map((v) => v.toFixed(2))})`);
+      const want = new THREE.Vector3(Math.sin(holder.rotation.y), 0, Math.cos(holder.rotation.y));
+      ok(dir.dot(want) > 0.99, `rot ${rot}: looks along the device's +z`);
+    }
+    const mount = (await import('node:fs')).readFileSync(new URL('../js/custom/mount.js', import.meta.url), 'utf8');
+    ok(mount.includes('camTick(performance.now())') && mount.includes("now - lastShot < 1000") && mount.includes('onDragEnd: () => { lastMeasure = lastShot = 0; }'), 'mount.js: at most once a second, at once after a drop');
+  }));
 
   await check('ui · screens in the room never print "100%" (every text drawn on a model canvas, at every edit max)', need(ui, r3)(async ({ ok }) => {
     const { THREE, R } = await room3dOn(), { parts } = await env();
@@ -682,7 +710,7 @@ export async function customChecks({ report, guardHits }) {
     const place = src('placement.js'), mount = src('mount.js'), cp = await import('../js/custom/copy.js');
     ok(place.includes("enabled = () => controller.mode === 'build' || controller.mode === 'run'"), 'placement is on in build and run mode');
     ok(place.includes("removable = () => controller.mode === 'build'") && place.includes('selection(controller.layout, id, { remove: removable() })'), 'Remove only in build mode');
-    ok(mount.includes('onDragEnd: () => { lastMeasure = 0; }') && mount.includes('placement?.dragging ||'), 'mount.js: no measuring mid-drag, at once after the drop');
+    ok(mount.includes('onDragEnd: () => { lastMeasure = lastShot = 0; }') && mount.includes('placement?.dragging ||'), 'mount.js: no measuring mid-drag, at once after the drop');
     ok(mount.includes("if (controller?.mode === 'run') placement?.select(id)"), 'a card pick in run mode selects the device (its Rotate)');
     eq(typeof cp.CUSTOM_COPY.runHint, 'string', 'a run-mode hint');
     const pl2 = await import('../js/custom/placement.js'), lay2 = await import('../js/custom/layout.js');

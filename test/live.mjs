@@ -844,6 +844,7 @@ export async function liveChecks({ report, initialOf, guardHits }) {
     eq(r.runs.at(-1), ['x', 'go', { mode: 'eco', count: 3, label: 'hi', ratio: 0 }], 'every control\'s value');
     eq(x.one('act-go').title, '<b>bold</b>', 'server text as text');
     eq(actionLabel({ name: 'read_soil_sensor_2' }), 'Read soil sensor 2');
+    eq([actionLabel({ verb: 'show', name: 'show_kit_tm1637' }), actionLabel({ verb: 'read', name: 'read_soil_sensor_2' }), actionLabel({ verb: 'set_lamp', name: 'set_lamp' }), actionLabel({ verb: 'go' })], ['Show', 'Read', 'Set lamp', 'Go'], 'a per-device name: the verb alone; a scene action named as its verb: unchanged');
   });
 
   await check('tools · busy: every button disabled while one plays, its own says Running…; the result shows under it, red when it failed', () => {

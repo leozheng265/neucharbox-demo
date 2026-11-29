@@ -32,6 +32,7 @@ import { createEnvPanel } from './envpanel.js';
 import { measureScene, needsScene } from './measure.js';
 import { edgeKitLayout } from './presets.js';
 import { createKitAudio } from './kitaudio.js';
+import { createCamView, VIEW_W, VIEW_H } from './camview.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -74,7 +75,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
   let controller = null, placement = null, inventory = null, scene = null, hooks = null, wiring = null, thumbs = null, thumbTimer = 0, tools = null, audio = null;
   const thumbsDone = new Set();
   const baselineRef = { current: null };
-  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false, lastMeasure = 0;
+  let noticeTimer = 0, doneBusy = false, shownCanBuild = null, torn = false, lastMeasure = 0, lastShot = 0;
   const teardown = () => {
     if (torn) return; torn = true;
     clearTimeout(noticeTimer); clearTimeout(thumbTimer);
@@ -189,7 +190,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
       storage, makeLive,
       ui: {
         mode: (m) => showMode(m),
-        layout: (l) => { dropGone(store, l); room3d.sync(l); placement?.sync(l); inventory?.refresh(); updateBar(); if (!placement?.dragging) lastMeasure = 0; },
+        layout: (l) => { dropGone(store, l); room3d.sync(l); placement?.sync(l); inventory?.refresh(); updateBar(); if (!placement?.dragging) lastMeasure = lastShot = 0; },
         notice: (kind) => { if (kind !== 'changed') say(C[kind]); }, // 'changed' shows as the persistent #changedNote
       },
     });
@@ -232,9 +233,27 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
         Promise.resolve(live.measure(m.id, m.field, m.value)).then((ok) => { if (!ok && sent.get(key) === m.value) sent.delete(key); });
       }
     }
+    // The AI camera's picture on its card (camview.js), once a second at most in run mode, at once after a move or a
+    // turn: its canvas goes in under the card's value line the first time.
+    const camView = createCamView({ R });
+    function viewCanvas(id) {
+      const txt = panelEl.querySelector(`.ent[data-id="${CSS.escape(id)}"] .txt`); if (!txt) return null;
+      let c = txt.querySelector('canvas.kit-view');
+      if (!c) {
+        c = document.createElement('canvas'); c.className = 'kit-view'; c.width = VIEW_W; c.height = VIEW_H;
+        c.setAttribute('role', 'img'); c.setAttribute('aria-label', C.camView);
+        const val = txt.querySelector('.val'); if (val) val.after(c); else txt.appendChild(c);
+      }
+      return c;
+    }
+    function camTick(now) {
+      if (controller.mode !== 'run' || placement?.dragging || now - lastShot < 1000) return;
+      lastShot = now;
+      for (const d of controller.layout.devices) if (d.type === 'kit_camera') { const o = room3d.objectFor(d.id), c = o && viewCanvas(d.id); if (c) camView.shoot(o, c); }
+    }
     room3d.sync(controller.layout);
     R.onFrame((t) => {
-      store.tick(performance.now()); room3d.update(store.state, t); measureTick(performance.now()); flyTick(performance.now());
+      store.tick(performance.now()); room3d.update(store.state, t); measureTick(performance.now()); camTick(performance.now()); flyTick(performance.now());
       audio.update(store.state, controller.layout, controller.mode === 'run' && !!controller.live?.active); // the buzzer and the speaker, audible
       if (controller.mode === 'run' && controller.canBuild !== shownCanBuild) updateBar(); // a request started or ended
     });
@@ -242,7 +261,7 @@ export async function mountCustom({ app, isCurrent, setCurrent }) {
     $('resetView').onclick = () => { fly = null; R.controls.minDistance = cameraFor(innerWidth, innerHeight).minDistance ?? R.controls.minDistance; R.resetView(); };
     R.start();
 
-    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = 0; } });
+    placement = createPlacement({ R, room3d, controller, canvas: $('room'), selbar: $('selbar'), onDragEnd: () => { lastMeasure = lastShot = 0; } });
     inventory = createInventory(invEl, {
       onAdd: (type) => { const id = controller.add(type); if (id) placement.select(id); },
       onClear: () => { placement.clear(); controller.clear(); },

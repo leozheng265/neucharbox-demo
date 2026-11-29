@@ -73,8 +73,10 @@ const str = (v) => (typeof v === 'string' ? v : '');
 const FIELD = /^[A-Za-z_$][\w$]*$/, NOT_FIELDS = new Set(['__proto__', 'constructor', 'prototype']);
 const okOf = (d) => d.ok === true || (d.ok == null && d.outcome !== 'failed'); // a missing ok is never success when the outcome failed
 
-// An action's button text: its name in words ("set_lamp" → "Set lamp", "read_soil_sensor_2" → "Read soil sensor 2").
-export const actionLabel = (a) => { const t = str(a?.name || a?.verb).replace(/[_\s]+/g, ' ').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; };
+// An action's button text, in words. The button sits on its device's card, so where the server names an action per
+// device (a Build-your-own room: verb "show", name "show_kit_tm1637") the verb alone says it: "Show". Else the name
+// ("set_lamp" → "Set lamp", "read_soil_sensor_2" → "Read soil sensor 2").
+export const actionLabel = (a) => { const v = str(a?.verb), n = str(a?.name), t = (v && n && v !== n ? v : n || v).replace(/^goto(?=_|$)/, 'go to').replace(/[_\s]+/g, ' ').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; };
 
 // GET devices' answer → the devices this scene has cards for, in the server's order. An action needs a verb; an
 // action's parameters are a JSON Schema object (anything else reads as "no parameters").

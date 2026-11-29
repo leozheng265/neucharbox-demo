@@ -22,25 +22,27 @@ export function labelOf(type) {
 
 export const needsScene = (layout) => (layout?.devices ?? []).some((d) => SCENE_TYPES.has(d.type));
 
+// Where a scene sensor looks from, in world space, and the way it faces: { at, fwd } (its matrices up to date).
+export function eyeOf(THREE, holder) {
+  const root = holder.userData?.kitEye ? holder : (holder.children.find((c) => c.userData?.kitEye) ?? holder); // room3d's holder, or the model in it
+  const e = root.userData?.kitEye;
+  const p = Array.isArray(e) ? new THREE.Vector3(...e) : new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3()).applyMatrix4(root.matrixWorld.clone().invert());
+  const fwd = new THREE.Vector3(0, 0, 1).transformDirection(root.matrixWorld);
+  return { at: p.applyMatrix4(root.matrixWorld), fwd };
+}
+
 export function measureScene({ THREE, scene, layout, objectFor, hubObject }) {
   const out = [];
   const devs = layout?.devices ?? [];
   if (!devs.some((d) => SCENE_TYPES.has(d.type))) return out;
   scene.updateMatrixWorld(true);
-  const eyeOf = (holder) => {
-    const root = holder.userData?.kitEye ? holder : (holder.children.find((c) => c.userData?.kitEye) ?? holder); // room3d's holder, or the model in it
-    const e = root.userData?.kitEye;
-    const p = Array.isArray(e) ? new THREE.Vector3(...e) : new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3()).applyMatrix4(root.matrixWorld.clone().invert());
-    const fwd = new THREE.Vector3(0, 0, 1).transformDirection(root.matrixWorld);
-    return { at: p.applyMatrix4(root.matrixWorld), fwd };
-  };
   // the room's solid meshes: no tap proxies, highlight shells, sprites (glows, labels) or see-through effects
   const solid = (m, self) => m.isMesh && !m.userData.proxy && !m.userData.isShell && !m.userData.noRaycast && !(m.material?.transparent && m.material.opacity < 0.3) && !isInside(m, self);
   const isInside = (m, root) => { for (let p = m; p; p = p.parent) if (p === root) return true; return false; };
   for (const d of devs) {
     if (!SCENE_TYPES.has(d.type)) continue;
     const root = objectFor(d.id); if (!root) continue;
-    const { at, fwd } = eyeOf(root);
+    const { at, fwd } = eyeOf(THREE, root);
     if (d.type === 'kit_ultrasonic') {
       const meshes = []; scene.traverse((m) => { if (solid(m, root)) meshes.push(m); });
       const ray = new THREE.Raycaster(at, fwd, 0.01, MAX_CM / 100);

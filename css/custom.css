@@ -138,3 +138,6 @@
 .ltools .lt-env-val { text-align: right; font-weight: 650; color: #138a9a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ent .edit-text { flex: 1 1 auto; min-width: 60px; height: 24px; padding: 2px 6px; border: 1px solid var(--line-2); border-radius: 6px; font: inherit; font-size: 12px; background: #fff; color: var(--ink); }
 .ent .edit-text:disabled { opacity: .5; }
+
+/* the AI camera's picture on its card (js/custom/camview.js) */
+.ent .kit-view { display: block; width: 100%; max-width: 176px; height: auto; aspect-ratio: 4 / 3; margin: 6px 0 2px; border-radius: 6px; background: #15171A; }
