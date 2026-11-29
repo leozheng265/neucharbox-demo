@@ -410,6 +410,18 @@ export async function customChecks({ report, guardHits }) {
     const f2 = pump.fill; run(1); ok(pump.fill > f2, 'effects off: the water still rises');
     room.effects.set(true); run(0.3); ok(rings('kit_buzzer') && beam().visible, 'effects on again: back');
   }));
+  await check('inventory · no "new" badge on any tile (every type, every category, the Virtual lab\'s extra types too); the ✓ "in your room" mark stays', async ({ eq, ok }) => {
+    const inv = await import('../js/custom/inventory.js'), { CATALOG } = await import('../js/custom/catalog.js');
+    // an element that takes anything: innerHTML is kept, every query gives another such element
+    const any = () => new Proxy(function () {}, { get: (t, k) => (k === 'innerHTML' ? t._h ?? '' : k in t ? t[k] : k === 'querySelectorAll' ? () => [] : k === Symbol.iterator ? undefined : any()), set: (t, k, v) => { if (k === 'innerHTML') t._h = v; else t[k] = v; return true; }, apply: () => any() });
+    const root = any(), extra = [{ type: 'virtual_x', name: 'Virtual thing', category: CATALOG.categories[0], new: true, icon: 'generic' }];
+    try { inv.createInventory(root, { onAdd() {}, onClear() {}, extra }); } catch { /* the stand-in stops short of wiring; the markup is what this checks */ }
+    const html = root.innerHTML, tiles = html.match(/<button class="inv-tile"[\s\S]*?<\/button>/g) ?? [];
+    ok(tiles.length >= CATALOG.types.filter((t) => t.new).length, `the tiles are drawn (${tiles.length})`);
+    eq(tiles.filter((t) => /class="new"|>new</i.test(t)).length, 0, 'no tile has a "new" badge, though the catalog still flags new types');
+    eq(tiles.filter((t) => !t.includes('<span class="in" aria-hidden="true">✓</span>')).length, 0, 'every tile keeps its ✓');
+    ok(CATALOG.types.some((t) => t.new), 'the catalog\'s `new` flag is kept (the server owns it), only not shown');
+  });
   await check('room · ⛶ full screen: the whole page through the Fullscreen API, else maximised in its frame with a new-tab link; Esc or the button leaves; liveUiFor puts it in every room', async ({ eq, ok }) => {
     const fsm = await import('../js/custom/fullscreen.js'), lui = await import('../js/custom/liveui.js'), { CUSTOM_COPY: C } = await import('../js/custom/copy.js');
     // a stand-in document: elements with attributes and classes, events, and (api) a Fullscreen API that works or refuses

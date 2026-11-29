@@ -1,8 +1,8 @@
 // The custom scene's device inventory (build mode): a search box, category chips and one tile per catalog type, in
 // category order (CATALOG.categories), then catalog order. A tile adds a device of its type (onAdd); it shows ✓ while
-// the room has one and "new" for a type no other scene has. Under the tiles: the room's count, Clear room (two-step:
-// the first click asks, for 3 s; onClear on the second) and, while the room is empty, a note (into `note` when the
-// page gives one, e.g. over the room; else at the foot of the inventory).
+// the room has one, and no "new" badge (the catalog's `new` flag is not shown). Under the tiles: the room's count,
+// Clear room (two-step: the first click asks, for 3 s; onClear on the second) and, while the room is empty, a note
+// (into `note` when the page gives one, e.g. over the room; else at the foot of the inventory).
 // On phones (css/custom.css) the inventory is a bottom sheet: collapsed, the search and one row of tiles; open, 60vh.
 // The grip button and typing in the search open it.
 //   createInventory(root, { onAdd(type), onClear(), onPreset?(), inRoom: () => Set<type>, count: () => n, note?, extra? })
@@ -42,7 +42,7 @@ export function createInventory(root, { onAdd, onClear, onPreset = null, inRoom 
       <div class="inv-cats" role="group" aria-label="Categories">
         <button class="inv-cat" type="button" data-cat="" aria-pressed="true">${esc(C.all)}</button>${cats.map((c) => `<button class="inv-cat" type="button" data-cat="${esc(c)}" aria-pressed="false">${esc(c)}</button>`).join('')}
       </div>
-      <div class="inv-grid">${types.map((t) => `<button class="inv-tile" type="button" data-type="${esc(t.type)}" data-cat="${esc(t.category)}" title="Add ${esc(t.name)}"><span class="pic" aria-hidden="true">${icon(DEVICE_UI[t.type]?.icon ?? t.icon)}</span><span class="nm">${esc(t.name)}</span><span class="cat">${esc(t.category)}</span>${t.new ? `<span class="new">${esc(C.isNew)}</span>` : ''}<span class="in" aria-hidden="true">✓</span><span class="sr"></span></button>`).join('')}
+      <div class="inv-grid">${types.map((t) => `<button class="inv-tile" type="button" data-type="${esc(t.type)}" data-cat="${esc(t.category)}" title="Add ${esc(t.name)}"><span class="pic" aria-hidden="true">${icon(DEVICE_UI[t.type]?.icon ?? t.icon)}</span><span class="nm">${esc(t.name)}</span><span class="cat">${esc(t.category)}</span><span class="in" aria-hidden="true">✓</span><span class="sr"></span></button>`).join('')}
         <p class="inv-nomatch" hidden>${esc(C.noMatch)}</p>
       </div>
       <div class="inv-foot"><span class="inv-count" role="status"></span>${onPreset ? `<button class="inv-preset" type="button" title="${esc(C.presetTitle)}">${esc(C.preset)}</button>` : ''}<button class="inv-clear" type="button"></button></div>

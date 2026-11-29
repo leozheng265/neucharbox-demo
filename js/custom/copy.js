@@ -20,7 +20,6 @@ export const CUSTOM_COPY = {
   clearConfirm: (n) => `Clear all ${n} devices?`,
   search: 'Search devices…',
   all: 'All',
-  isNew: 'new',
   noMatch: 'No devices match.',
   sheetOpen: 'Show all devices',
   sheetClose: 'Show fewer devices',
